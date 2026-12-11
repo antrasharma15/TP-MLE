@@ -1,0 +1,65 @@
+"""Pydantic data models for TP-MLE memory records."""
+
+from datetime import datetime, timezone
+from enum import Enum
+import uuid
+
+from pydantic import BaseModel, Field
+
+
+class MemoryStatus(str, Enum):
+    """Lifecycle states for a stored memory in TP-MLE."""
+
+    ACTIVE = "active"
+    SUPERSEDED = "superseded"
+    SUPPRESSED = "suppressed"
+
+
+class Memory(BaseModel):
+    """Structured representation of a single long-term memory record."""
+
+    memory_id: str = Field(
+        default_factory=lambda: str(uuid.uuid4()),
+        min_length=1,
+        description="Unique identifier for the memory record.",
+    )
+    fact: str = Field(
+        ...,
+        min_length=1,
+        description="Atomic factual statement extracted from an interaction.",
+    )
+    slot_key: str = Field(
+        ...,
+        min_length=1,
+        description="Canonical attribute key for grouping related facts (e.g., 'user.tech_stack').",
+    )
+    domain: str = Field(
+        default="general",
+        min_length=1,
+        description="Task or knowledge domain associated with the memory.",
+    )
+    source: str = Field(
+        ...,
+        min_length=1,
+        description="Provenance of the memory (e.g., 'user', 'tool', 'agent_inference').",
+    )
+    source_trust: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Reliability score of the memory source in [0.0, 1.0].",
+    )
+    confidence: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Current belief/confidence score for the memory in [0.0, 1.0].",
+    )
+    timestamp: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        description="UTC timestamp when the memory was recorded or last verified.",
+    )
+    status: MemoryStatus = Field(
+        default=MemoryStatus.ACTIVE,
+        description="Current lifecycle status of the memory.",
+    )

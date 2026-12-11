@@ -1,0 +1,27 @@
+# TP-MLE Core Dependencies
+# Note: sqlite3 is part of the Python standard library and does not need to be installed via pip.
+
+# API & Data Validation
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.7.0
+python-dotenv>=1.0.1
+
+# Dashboard UI
+streamlit>=1.38.0
+
+# Vector Storage & Embeddings
+chromadb>=0.5.0
+sentence-transformers>=3.0.0
+
+# NLI & Deep Learning Backend
+transformers>=4.44.0
+torch>=2.2.0
+
+# Numerical & Data Utilities
+numpy>=1.26.0
+pandas>=2.2.0
+
+# Testing
+pytest>=8.0.0
+
