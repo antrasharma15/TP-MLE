@@ -147,6 +147,20 @@ class SQLiteMemoryStore:
             ).fetchall()
         return [self._row_to_memory(row) for row in rows]
 
+    def list_active_memories_by_slot_key(self, slot_key: str) -> list[Memory]:
+        """Return active memories matching a given slot_key, newest first."""
+        with self._connection() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT {_MEMORY_COLUMNS}
+                FROM memories
+                WHERE status = ? AND slot_key = ?
+                ORDER BY timestamp DESC
+                """,
+                (MemoryStatus.ACTIVE.value, slot_key),
+            ).fetchall()
+        return [self._row_to_memory(row) for row in rows]
+
     def update_memory_status(
         self, memory_id: str, new_status: MemoryStatus | str
     ) -> bool:

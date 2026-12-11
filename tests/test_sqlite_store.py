@@ -175,6 +175,50 @@ def test_list_active_memories_excludes_superseded_and_suppressed(
     assert [m.memory_id for m in active] == ["m4", "m1"]
 
 
+def test_list_active_memories_by_slot_key_filters_slot_and_status(
+    store: SQLiteMemoryStore,
+) -> None:
+    t1 = datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc)
+    t2 = t1 + timedelta(days=10)
+    t3 = t1 + timedelta(days=20)
+    t4 = t1 + timedelta(days=30)
+
+    old_frontend = _make_memory(
+        memory_id="fe-1",
+        fact="Our app uses React.",
+        slot_key="project.frontend_framework",
+        timestamp=t1,
+    )
+    superseded_frontend = _make_memory(
+        memory_id="fe-sup",
+        fact="Our app uses Vue.",
+        slot_key="project.frontend_framework",
+        timestamp=t2,
+        status=MemoryStatus.SUPERSEDED,
+    )
+    other_slot = _make_memory(
+        memory_id="be-1",
+        fact="Our backend uses FastAPI.",
+        slot_key="project.backend_framework",
+        timestamp=t3,
+    )
+    newer_frontend = _make_memory(
+        memory_id="fe-2",
+        fact="Our app uses Angular.",
+        slot_key="project.frontend_framework",
+        timestamp=t4,
+    )
+
+    for item in (old_frontend, superseded_frontend, other_slot, newer_frontend):
+        store.insert_memory(item)
+
+    frontend_active = store.list_active_memories_by_slot_key(
+        "project.frontend_framework"
+    )
+    assert [m.memory_id for m in frontend_active] == ["fe-2", "fe-1"]
+    assert store.list_active_memories_by_slot_key("nonexistent.slot") == []
+
+
 def test_update_memory_status_transitions_and_validation(
     store: SQLiteMemoryStore,
 ) -> None:
