@@ -12,6 +12,7 @@ from evaluation.metrics import (
 )
 from evaluation.runner import run_evaluation
 from evaluation.scenarios import build_evaluation_dataset
+from evaluation.unseen_scenarios import build_unseen_validation_dataset
 
 
 def test_dataset_has_at_least_30_valid_unique_scenarios() -> None:
@@ -161,3 +162,23 @@ def test_benchmark_runner_is_reproducible_and_generates_all_artifacts(
     for chart_path in artifacts["charts"]:
         assert Path(chart_path).exists()
         assert Path(chart_path).stat().st_size > 0
+
+
+def test_unseen_validation_dataset_is_disjoint_and_covers_all_categories() -> None:
+    standard_ids = {s.scenario_id for s in build_evaluation_dataset()}
+    unseen = build_unseen_validation_dataset()
+    unseen_ids = [s.scenario_id for s in unseen]
+
+    assert 20 <= len(unseen) <= 30
+    assert len(set(unseen_ids)) == len(unseen_ids)
+    assert standard_ids.isdisjoint(set(unseen_ids))
+
+    categories = {s.category for s in unseen}
+    assert categories == {
+        "indirect_queries",
+        "similar_distractors",
+        "negation",
+        "conflicting_memories",
+        "cross_domain_leakage",
+        "temporal_decay_validation",
+    }

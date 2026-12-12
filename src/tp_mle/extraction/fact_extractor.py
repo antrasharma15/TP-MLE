@@ -11,7 +11,11 @@ from datetime import datetime, timezone
 import re
 
 from tp_mle.extraction.provenance import MemorySource, get_source_trust, validate_source
-from tp_mle.models.schemas import Memory, MemoryStatus
+from tp_mle.extraction.semantics import (
+    detect_polysemous_senses,
+    extract_entity_mentions,
+)
+from tp_mle.models.schemas import Memory, MemoryPolarity, MemoryStatus
 
 _DEFAULT_SLOT_KEY = "general.fact"
 _DEFAULT_DOMAIN = "general"
@@ -75,6 +79,7 @@ _FINITE_VERB_PATTERN = (
     r"am|is|are|was|were|has|have|had|does|do|did|"
     r"use|uses|used|support|supports|supported|"
     r"move|moved|switch|switched|migrate|migrated|"
+    r"stop|stops|stopped|quit|quits|drop|dropped|"
     r"prefer|prefers|preferred|like|likes|liked|love|loves|dislike|dislikes|"
     r"work|works|worked|live|lives|lived|run|runs|ran|"
     r"connect|connects|connected|store|stores|stored|"
@@ -93,7 +98,7 @@ _VERB_PHRASE_START_RE = re.compile(
 )
 
 _NEGATION_RE = re.compile(
-    r"\bnot\b|n['’]t\b|\b(?:never|no\s+longer|neither|nor)\b",
+    r"\bnot\b|n['’]t\b|\b(?:never|no\s+longer|stopped\s+using|quit\s+using|dropped\s+using|neither|nor)\b",
     re.IGNORECASE,
 )
 
@@ -134,8 +139,9 @@ _DEFAULT_RULES: tuple[ExtractionRule, ...] = (
     ),
     ExtractionRule(
         pattern=re.compile(
-            r"\b(?:prefer|prefers|like|likes|favorite|favourite)\b.*\b(?:python|kotlin|java|typescript|javascript|rust|go|c\+\+)\b"
-            r"|\b(?:python|kotlin|java|typescript|javascript|rust|go|c\+\+)\b.*\b(?:prefer|preference|favorite|favourite)\b",
+            r"\b(?:prefer|prefers|like|likes|favorite|favourite)\b.*\b(?:python|kotlin|java|typescript|javascript|rust|go|c\+\+|swift|ruby)\b"
+            r"|\b(?:python|kotlin|java|typescript|javascript|rust|go|c\+\+|swift|ruby)\b.*\b(?:prefer|preference|favorite|favourite)\b"
+            r"|\bpreferred\s+language\s+(?:is\s+)?(?:python|kotlin|java|typescript|javascript|rust|go|c\+\+|swift|ruby)\b",
             re.IGNORECASE,
         ),
         slot_key="user.preferred_language",
@@ -199,6 +205,11 @@ class ExtractedFact:
     fact: str
     slot_key: str
     domain: str
+    polarity: MemoryPolarity = MemoryPolarity.POSITIVE
+    canonical_slot_key: str | None = None
+    canonical_domain: str | None = None
+    entity_mentions: tuple[str, ...] = ()
+    sense_tags: tuple[str, ...] = ()
 
 
 class BaseFactExtractor(ABC):
@@ -320,14 +331,21 @@ class RuleBasedFactExtractor(BaseFactExtractor):
         """Return True if the clause expresses negation."""
         return bool(_NEGATION_RE.search(clause))
 
+    def _match_underlying_rule(self, clause: str) -> tuple[str | None, str | None]:
+        """Return underlying (slot_key, domain) from rules even if clause is negated."""
+        for rule in self.rules:
+            if rule.pattern.search(clause):
+                return rule.slot_key, rule.domain
+        return None, None
+
     def _classify_clause(self, clause: str) -> tuple[str, str]:
         """Assign (slot_key, domain), preventing negated clauses from positive slot mapping."""
         if self._has_negation(clause):
             return _DEFAULT_SLOT_KEY, _DEFAULT_DOMAIN
 
-        for rule in self.rules:
-            if rule.pattern.search(clause):
-                return rule.slot_key, rule.domain
+        matched_slot, matched_domain = self._match_underlying_rule(clause)
+        if matched_slot is not None and matched_domain is not None:
+            return matched_slot, matched_domain
         return _DEFAULT_SLOT_KEY, _DEFAULT_DOMAIN
 
     @staticmethod
@@ -352,12 +370,42 @@ class RuleBasedFactExtractor(BaseFactExtractor):
             for clause in self._split_clauses(sentence):
                 if not self._is_factual_clause(clause):
                     continue
-                slot_key, domain = self._classify_clause(clause)
+                is_negated = self._has_negation(clause)
+                underlying_slot, underlying_domain = self._match_underlying_rule(clause)
+                if is_negated:
+                    slot_key, domain = _DEFAULT_SLOT_KEY, _DEFAULT_DOMAIN
+                    polarity = MemoryPolarity.NEGATIVE
+                    canonical_slot = underlying_slot
+                    canonical_domain = underlying_domain
+                else:
+                    slot_key = underlying_slot or _DEFAULT_SLOT_KEY
+                    domain = underlying_domain or _DEFAULT_DOMAIN
+                    polarity = MemoryPolarity.POSITIVE
+                    canonical_slot = underlying_slot
+                    canonical_domain = underlying_domain
+
+                formatted = self._format_fact(clause)
+                sense_slot_hint = canonical_slot or slot_key
+                sense_tags = tuple(
+                    detect_polysemous_senses(formatted, slot_key=sense_slot_hint)
+                )
+                entities = tuple(
+                    extract_entity_mentions(
+                        formatted,
+                        slot_key=sense_slot_hint,
+                        sense_tags=list(sense_tags),
+                    )
+                )
                 extracted.append(
                     ExtractedFact(
-                        fact=self._format_fact(clause),
+                        fact=formatted,
                         slot_key=slot_key,
                         domain=domain,
+                        polarity=polarity,
+                        canonical_slot_key=canonical_slot,
+                        canonical_domain=canonical_domain,
+                        entity_mentions=entities,
+                        sense_tags=sense_tags,
                     )
                 )
 
@@ -399,6 +447,11 @@ class FactExtractor:
                 confidence=source_trust,
                 timestamp=recorded_at,
                 status=MemoryStatus.ACTIVE,
+                polarity=getattr(item, "polarity", MemoryPolarity.POSITIVE),
+                canonical_slot_key=getattr(item, "canonical_slot_key", None),
+                canonical_domain=getattr(item, "canonical_domain", None),
+                entity_mentions=list(getattr(item, "entity_mentions", ())),
+                sense_tags=list(getattr(item, "sense_tags", ())),
             )
             for item in candidate_facts
         ]

@@ -26,10 +26,19 @@ data/logs/*
 !data/logs/.gitkeep
 evaluation/results/*
 !evaluation/results/.gitkeep
+evaluation/results_live/*
+!evaluation/results_live/.gitkeep
+evaluation/results_live_v2/*
+!evaluation/results_live_v2/.gitkeep
+evaluation/results_validation/*
+!evaluation/results_validation/.gitkeep
+evaluation/results_phase3_3/*
+!evaluation/results_phase3_3/.gitkeep
 
 # Hugging Face / local model caches
 .cache/
 models_cache/
+data/hf_cache/
 
 # IDE / OS
 .vscode/

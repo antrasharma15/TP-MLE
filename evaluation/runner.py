@@ -31,6 +31,7 @@ from evaluation.scenarios import (
     build_evaluation_dataset,
     scenario_timestamp,
 )
+from evaluation.unseen_scenarios import build_unseen_validation_dataset
 from tp_mle.context.context_builder import _normalize_fact_key
 from tp_mle.context.token_counter import ApproximateTokenCounter
 from tp_mle.decay.temporal_decay import DEFAULT_DOMAIN_HALF_LIVES, TemporalDecayCalculator
@@ -39,7 +40,11 @@ from tp_mle.extraction.fact_extractor import FactExtractor
 from tp_mle.invalidation.bayesian_updater import BayesianUpdater
 from tp_mle.lifecycle import LifecycleAuditLogger, SQLiteLifecycleAuditStore
 from tp_mle.storage.sqlite_store import SQLiteMemoryStore
-from tp_mle.storage.vector_store import BaseEmbeddingBackend, ChromaVectorStore
+from tp_mle.storage.vector_store import (
+    BaseEmbeddingBackend,
+    ChromaVectorStore,
+    StructuredEmbeddingFormatter,
+)
 from tp_mle.contradiction.nli_backend import BaseNLIBackend
 
 DEFAULT_RESULTS_DIR = Path("evaluation/results")
@@ -49,6 +54,8 @@ def _execute_tp_mle_resolutions(
     engine: LifecycleEngine,
     store: SQLiteMemoryStore,
     scenario: EvaluationScenario,
+    *,
+    strict_resolution: bool = True,
 ) -> None:
     """Apply explicit lifecycle resolution/refutation/refresh steps defined in a scenario."""
     for step in scenario.resolution_steps:
@@ -60,6 +67,8 @@ def _execute_tp_mle_resolutions(
             if _normalize_fact_key(m.fact) == norm_target
         ]
         if not matching_memories:
+            if not strict_resolution:
+                continue
             raise RuntimeError(
                 f"Scenario {scenario.scenario_id!r} could not find active target fact {step.target_fact!r}."
             )
@@ -68,6 +77,8 @@ def _execute_tp_mle_resolutions(
         if step.action in ("resolve_first_conflict", "resolve_latest_conflict"):
             conflicts = store.list_unresolved_conflicts(memory_id=target_mem.memory_id)
             if not conflicts:
+                if not strict_resolution:
+                    continue
                 raise RuntimeError(
                     f"Scenario {scenario.scenario_id!r} expected unresolved conflict for {step.target_fact!r}."
                 )
@@ -146,12 +157,17 @@ def _run_scenario_tp_mle(
     nli_backend: BaseNLIBackend,
     token_counter: ApproximateTokenCounter,
     tmp_dir: Path,
+    strict_resolution: bool = True,
+    use_structured_embeddings: bool = False,
 ) -> ScenarioEvaluationRecord:
     db_path = tmp_dir / f"tp_mle_{scenario.scenario_id}.db"
     store = SQLiteMemoryStore(db_path)
     vector_store = ChromaVectorStore(
         embedding_backend=embedding_backend,
         collection_name=f"eval_{uuid.uuid4().hex}",
+        embedding_formatter=(
+            StructuredEmbeddingFormatter() if use_structured_embeddings else None
+        ),
     )
     engine = LifecycleEngine(
         store=store,
@@ -175,7 +191,9 @@ def _run_scenario_tp_mle(
             timestamp=scenario_timestamp(step.day_offset),
         )
     if scenario.resolution_steps:
-        _execute_tp_mle_resolutions(engine, store, scenario)
+        _execute_tp_mle_resolutions(
+        engine, store, scenario, strict_resolution=strict_resolution
+    )
 
     workflow_res = engine.retrieve_context(
         scenario.query,
@@ -223,10 +241,22 @@ def run_evaluation(
     *,
     output_dir: Path = DEFAULT_RESULTS_DIR,
     live: bool = False,
+    dataset: str = "standard",
+    use_structured_embeddings: bool = False,
 ) -> dict[str, object]:
     """Run all evaluation scenarios on Baseline and TP-MLE and export artifacts."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    scenarios = build_evaluation_dataset()
+    if dataset == "standard":
+        scenarios = build_evaluation_dataset()
+        strict_res = True
+    elif dataset == "validation":
+        scenarios = build_unseen_validation_dataset()
+        strict_res = False
+    elif dataset == "all":
+        scenarios = (*build_evaluation_dataset(), *build_unseen_validation_dataset())
+        strict_res = False
+    else:
+        raise ValueError(f"Unsupported evaluation dataset: {dataset!r}.")
     embedding_backend, nli_backend = build_backends(live=live)
     token_counter = ApproximateTokenCounter()
 
@@ -251,6 +281,8 @@ def run_evaluation(
                     nli_backend=nli_backend,
                     token_counter=token_counter,
                     tmp_dir=tmp_path,
+                    strict_resolution=strict_res,
+                    use_structured_embeddings=use_structured_embeddings,
                 )
             )
 
@@ -378,8 +410,24 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Use live SentenceTransformer and HuggingFace NLI models instead of deterministic offline mocks.",
     )
+    parser.add_argument(
+        "--dataset",
+        choices=("standard", "validation", "all"),
+        default="standard",
+        help="Select 'standard' (34), 'validation' (24 unseen), or 'all' (58).",
+    )
+    parser.add_argument(
+        "--structured-embeddings",
+        action="store_true",
+        help="Enable StructuredEmbeddingFormatter for TP-MLE (Phase 3.3).",
+    )
     args = parser.parse_args(argv)
-    result = run_evaluation(output_dir=args.output_dir, live=args.live)
+    result = run_evaluation(
+        output_dir=args.output_dir,
+        live=args.live,
+        dataset=args.dataset,
+        use_structured_embeddings=args.structured_embeddings,
+    )
     print(to_markdown_comparison_table(
         result["overall_baseline"],  # type: ignore[arg-type]
         result["overall_tp_mle"],  # type: ignore[arg-type]

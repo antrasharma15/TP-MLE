@@ -4,6 +4,10 @@ from collections.abc import Mapping, Sequence
 import math
 import re
 
+from tp_mle.extraction.semantics import (
+    detect_polysemous_senses,
+    extract_entity_mentions,
+)
 from tp_mle.models.schemas import Memory
 from tp_mle.retrieval.schemas import TaskGateDecision
 
@@ -164,17 +168,56 @@ class TaskRelevanceGate:
     @staticmethod
     def _has_slot_entity_mismatch(memory: Memory, query: str) -> bool:
         """Detect when a preference/tech slot explicitly names a different target stack."""
-        if memory.slot_key.strip().lower() != "user.preferred_language":
+        effective_slot = (memory.canonical_slot_key or memory.slot_key).strip().lower()
+        if effective_slot != "user.preferred_language":
             return False
 
-        memory_entities = {m.lower() for m in _TECH_ENTITIES_RE.findall(memory.fact)}
-        query_entities = {q.lower() for q in _TECH_ENTITIES_RE.findall(query)}
+        memory_entities = set(
+            memory.entity_mentions
+            or extract_entity_mentions(memory.fact, slot_key=effective_slot)
+        )
+        if not memory_entities:
+            memory_entities = {m.lower() for m in _TECH_ENTITIES_RE.findall(memory.fact)}
+
+        query_entities = set(extract_entity_mentions(query, slot_key=effective_slot))
+        if not query_entities:
+            query_entities = {q.lower() for q in _TECH_ENTITIES_RE.findall(query)}
 
         # If the query specifies target tech(s) and none overlap the preference,
         # require stronger task relevance before admitting the preference.
         if memory_entities and query_entities and memory_entities.isdisjoint(query_entities):
             return True
         return False
+
+    @staticmethod
+    def _has_polysemous_sense_mismatch(
+        memory: Memory, query: str, resolved_domain: str | None
+    ) -> bool:
+        """Flag general.fact memories whose explicit non-tech sense conflicts with a tech query."""
+        if memory.slot_key != "general.fact" or memory.canonical_slot_key is not None:
+            return False
+
+        mem_senses = (
+            list(memory.sense_tags)
+            if memory.sense_tags
+            else detect_polysemous_senses(memory.fact)
+        )
+        non_tech_terms = {
+            tag.split(":", 1)[1]
+            for tag in mem_senses
+            if tag.startswith("non_tech:")
+        }
+        if not non_tech_terms:
+            return False
+
+        query_slot_hint = "project.tech_stack" if resolved_domain == "engineering" else None
+        query_senses = detect_polysemous_senses(query, slot_key=query_slot_hint)
+        tech_query_terms = {
+            tag.split(":", 1)[1]
+            for tag in query_senses
+            if tag.startswith("tech:")
+        }
+        return not non_tech_terms.isdisjoint(tech_query_terms)
 
     def evaluate(
         self,
@@ -184,11 +227,24 @@ class TaskRelevanceGate:
         relevance_score: float,
         effective_confidence: float,
         task_domain: str | None = None,
+        semantic_score: float | None = None,
+        keyword_score: float | None = None,
     ) -> TaskGateDecision:
         """Evaluate confidence floor, domain compatibility, slot/entity fit, and relevance."""
         rel = _validate_unit_float(relevance_score, "relevance_score")
         conf = _validate_unit_float(effective_confidence, "effective_confidence")
+        sem = (
+            _validate_unit_float(semantic_score, "semantic_score")
+            if semantic_score is not None
+            else None
+        )
+        kw = (
+            _validate_unit_float(keyword_score, "keyword_score")
+            if keyword_score is not None
+            else None
+        )
         resolved_domain = self.infer_task_domain(query, task_domain)
+        mem_dom = memory.domain.strip().lower()
         domain_ok = self.is_domain_compatible(memory.domain, resolved_domain)
 
         if conf < self.min_confidence:
@@ -204,28 +260,48 @@ class TaskRelevanceGate:
             )
 
         entity_mismatch = self._has_slot_entity_mismatch(memory, query)
-        if domain_ok and not entity_mismatch:
+        polysemy_mismatch = self._has_polysemous_sense_mismatch(
+            memory, query, resolved_domain
+        )
+        if domain_ok and not entity_mismatch and not polysemy_mismatch:
             required_rel = self.min_task_relevance
             context_note = "compatible domain"
+            if mem_dom != "general":
+                signals = [rel]
+                if sem is not None:
+                    signals.append(sem)
+                if kw is not None:
+                    signals.append(kw)
+                effective_rel = max(signals)
+            else:
+                effective_rel = rel
+        elif polysemy_mismatch:
+            required_rel = max(
+                self.min_task_relevance, self.cross_domain_relevance_threshold
+            )
+            effective_rel = rel
+            context_note = "polysemous non-tech sense mismatch with query"
         elif entity_mismatch:
             required_rel = max(
                 self.min_task_relevance, self.cross_domain_relevance_threshold
             )
+            effective_rel = rel
             context_note = "slot/entity mismatch with query target technology"
         else:
             required_rel = self.cross_domain_relevance_threshold
+            effective_rel = rel
             context_note = (
                 f"cross-domain memory ({memory.domain!r} vs task {resolved_domain!r})"
             )
 
-        if rel < required_rel:
+        if effective_rel < required_rel:
             return TaskGateDecision(
                 allowed=False,
                 domain_compatible=domain_ok,
                 task_relevance=rel,
                 effective_confidence=conf,
                 reason=(
-                    f"Blocked ({context_note}): task relevance ({rel:.4f}) is below "
+                    f"Blocked ({context_note}): task relevance ({effective_rel:.4f}) is below "
                     f"threshold ({required_rel:.2f})."
                 ),
             )
@@ -236,7 +312,8 @@ class TaskRelevanceGate:
             task_relevance=rel,
             effective_confidence=conf,
             reason=(
-                f"Allowed ({context_note}): relevance={rel:.4f} >= {required_rel:.2f}, "
+                f"Allowed ({context_note}): effective_relevance={effective_rel:.4f} "
+                f"(blended={rel:.4f}) >= {required_rel:.2f}, "
                 f"effective_confidence={conf:.4f} >= {self.min_confidence:.2f}."
             ),
         )

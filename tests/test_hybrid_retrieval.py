@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from tp_mle.decay.temporal_decay import TemporalDecayCalculator
-from tp_mle.models.schemas import Memory, MemoryStatus
+from tp_mle.models.schemas import Memory, MemoryConflict, MemoryStatus
 from tp_mle.retrieval import (
     DoubtAction,
     DoubtChecker,
@@ -19,6 +19,7 @@ from tp_mle.retrieval import (
     RetrievalResult,
     TaskRelevanceGate,
 )
+from tp_mle.retrieval.hybrid_retriever import compute_keyword_score
 from tp_mle.storage.sqlite_store import SQLiteMemoryStore
 from tp_mle.storage.vector_store import (
     DEFAULT_EMBEDDING_MODEL_ID,
@@ -142,7 +143,7 @@ def test_semantic_retrieval_matches_synonymous_meaning(
     retriever = HybridRetriever(store=sqlite_store, vector_store=vector_store)
     result = retriever.retrieve(
         RetrievalQuery(
-            query="Build a frontend view",  # No keyword "Angular" or "SPA"
+            query="Build a component view",  # No keyword in fact or split slot_key
             current_time=created,
         )
     )
@@ -680,3 +681,239 @@ def test_sentence_transformer_backend_is_lazy_and_never_downloads_in_tests() -> 
     assert vectors == [[1.0, 0.0], [1.0, 0.0]]
     assert mocked_backend.embed_query("Angular") == [1.0, 0.0]
     assert mocked_backend.embed_texts([]) == []
+
+
+def test_snake_case_slot_key_keyword_tokenization() -> None:
+    frontend_mem = _make_memory(
+        memory_id="slot-fe",
+        fact="We moved to Svelte.",
+        slot_key="project.frontend_framework",
+        domain="engineering",
+    )
+    backend_mem = _make_memory(
+        memory_id="slot-be",
+        fact="Service runs on Starlette.",
+        slot_key="project.backend_framework",
+        domain="engineering",
+    )
+    pref_mem = _make_memory(
+        memory_id="slot-pref",
+        fact="Editor uses dark theme.",
+        slot_key="user.preferred_language",
+        domain="preferences",
+    )
+    lead_mem = _make_memory(
+        memory_id="slot-lead",
+        fact="Arjun oversees sprints.",
+        slot_key="team.team_lead",
+        domain="team",
+    )
+
+    assert compute_keyword_score("Build a frontend UI form.", frontend_mem) == pytest.approx(0.25)
+    assert compute_keyword_score("Create a backend endpoint.", backend_mem) > 0.30
+    assert compute_keyword_score("Check preferred language setup.", pref_mem) == pytest.approx(0.50)
+    assert compute_keyword_score("Write email to team lead.", lead_mem) > 0.40
+
+
+def test_signal_aware_task_gate_safeguards_and_dilution_recovery() -> None:
+    gate = TaskRelevanceGate()
+
+    # 1. Compatible non-general memory with strong semantic score but kw=0 (previously diluted to 0.2059)
+    fe_sem_only = _make_memory(
+        memory_id="fe-sem",
+        fact="We moved to Angular.",
+        slot_key="project.frontend_framework",
+        domain="engineering",
+    )
+    d_sem = gate.evaluate(
+        memory=fe_sem_only,
+        query="Help me write a frontend component.",
+        relevance_score=0.2059,
+        semantic_score=0.2942,
+        keyword_score=0.0,
+        effective_confidence=0.90,
+        task_domain="engineering",
+    )
+    assert d_sem.allowed is True
+    assert d_sem.task_relevance == pytest.approx(0.2059)
+
+    # 2. Compatible non-general memory with strong keyword score and weaker semantic score
+    fe_kw_strong = _make_memory(
+        memory_id="fe-kw",
+        fact="Our frontend repo is well tested.",
+        slot_key="project.frontend_framework",
+        domain="engineering",
+    )
+    d_kw = gate.evaluate(
+        memory=fe_kw_strong,
+        query="Help me write an Angular frontend component.",
+        relevance_score=0.2408,
+        semantic_score=0.1797,
+        keyword_score=0.3833,
+        effective_confidence=0.90,
+        task_domain="engineering",
+    )
+    assert d_kw.allowed is True
+    assert d_kw.task_relevance == pytest.approx(0.2408)
+
+    # 3. Compatible domain alone with weak scores must still be rejected
+    be_unrelated = _make_memory(
+        memory_id="be-db",
+        fact="Our database uses PostgreSQL.",
+        slot_key="project.database",
+        domain="engineering",
+    )
+    d_be = gate.evaluate(
+        memory=be_unrelated,
+        query="Build a React frontend form.",
+        relevance_score=0.10,
+        semantic_score=0.14,
+        keyword_score=0.0,
+        effective_confidence=0.95,
+        task_domain="engineering",
+    )
+    assert d_be.allowed is False
+    assert d_be.domain_compatible is True
+
+    # 4. General-domain distractor stays strictly gated on blended R < 0.25
+    general_mem = _make_memory(
+        memory_id="gen-bio",
+        fact="I study microbiology.",
+        slot_key="general.fact",
+        domain="general",
+    )
+    d_gen = gate.evaluate(
+        memory=general_mem,
+        query="Help me write a frontend component.",
+        relevance_score=0.203,
+        semantic_score=0.29,
+        keyword_score=0.0,
+        effective_confidence=0.95,
+        task_domain="engineering",
+    )
+    assert d_gen.allowed is False
+
+    # 5. Entity-mismatch memory still requires >= 0.55 blended relevance
+    python_pref = _make_memory(
+        memory_id="pref-py",
+        fact="I prefer Python.",
+        slot_key="user.preferred_language",
+        domain="preferences",
+    )
+    d_ent = gate.evaluate(
+        memory=python_pref,
+        query="Help me build an Angular component.",
+        relevance_score=0.315,
+        semantic_score=0.45,
+        keyword_score=0.0,
+        effective_confidence=0.95,
+        task_domain="engineering",
+    )
+    assert d_ent.allowed is False
+    assert "0.55" in d_ent.reason
+
+    # 6. Cross-domain memory still requires >= 0.55 blended relevance
+    personal_mem = _make_memory(
+        memory_id="pers-loc",
+        fact="I live in Bengaluru.",
+        slot_key="user.location",
+        domain="personal",
+    )
+    d_cross = gate.evaluate(
+        memory=personal_mem,
+        query="Help me build an Angular component.",
+        relevance_score=0.315,
+        semantic_score=0.45,
+        keyword_score=0.0,
+        effective_confidence=0.95,
+        task_domain="engineering",
+    )
+    assert d_cross.allowed is False
+    assert "0.55" in d_cross.reason
+
+
+def test_signal_aware_retrieval_preserves_ranking_and_unverified_conflict_isolation(
+    sqlite_store: SQLiteMemoryStore,
+) -> None:
+    created = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
+
+    class _KeywordMapEmbedding(BaseEmbeddingBackend):
+        def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
+            vecs: list[list[float]] = []
+            for text in texts:
+                lower = text.lower()
+                if "angular" in lower or "react" in lower or "frontend" in lower:
+                    # Gives ~0.30 similarity to frontend query without exact word overlap
+                    vecs.append([0.30, 0.953939, 0.0])
+                else:
+                    vecs.append([0.0, 0.0, 1.0])
+            return vecs
+
+        def embed_query(self, query: str) -> list[float]:
+            return [1.0, 0.0, 0.0]
+
+    vs = ChromaVectorStore(
+        embedding_backend=_KeywordMapEmbedding(),
+        collection_name=f"test_sig_{uuid.uuid4().hex}",
+    )
+    m_react = _make_memory(
+        memory_id="c-react",
+        fact="Our app uses React.",
+        slot_key="project.frontend_framework",
+        domain="engineering",
+        confidence=0.90,
+        timestamp=created,
+    ).model_copy(update={"verification_required": True})
+    m_angular = _make_memory(
+        memory_id="c-angular",
+        fact="We moved to Angular.",
+        slot_key="project.frontend_framework",
+        domain="engineering",
+        confidence=0.90,
+        timestamp=created,
+    ).model_copy(update={"verification_required": True})
+    m_db = _make_memory(
+        memory_id="c-db",
+        fact="Our database uses PostgreSQL.",
+        slot_key="project.database",
+        domain="engineering",
+        confidence=0.95,
+        timestamp=created,
+    )
+    for m in (m_react, m_angular, m_db):
+        sqlite_store.insert_memory(m)
+    sqlite_store.apply_lifecycle_batch(
+        new_conflicts=[
+            MemoryConflict(
+                conflict_id="conf-1",
+                existing_memory_id="c-react",
+                new_memory_id="c-angular",
+                slot_key="project.frontend_framework",
+                contradiction_score=0.92,
+                created_at=created,
+            )
+        ]
+    )
+    vs.upsert_memories([m_react, m_angular, m_db])
+
+    retriever = HybridRetriever(store=sqlite_store, vector_store=vs)
+    res = retriever.retrieve(
+        RetrievalQuery(
+            query="Help me build a component.",
+            task_domain="engineering",
+            current_time=created,
+        )
+    )
+
+    # Conflicting memories pass gating via semantic signal (0.30) without dilution failure,
+    # stay isolated in verification_required, and preserve blended R/final_score.
+    assert res.selected_memories == []
+    verif_ids = {item.memory.memory_id for item in res.verification_required}
+    assert verif_ids == {"c-react", "c-angular"}
+    blocked_ids = {item.memory.memory_id for item in res.blocked_memories}
+    assert "c-db" in blocked_ids or "c-db" not in verif_ids
+    for item in res.verification_required:
+        expected_r = 0.70 * item.semantic_score + 0.30 * item.keyword_score
+        expected_final = 0.70 * expected_r + 0.30 * item.effective_confidence
+        assert item.relevance_score == pytest.approx(expected_r, abs=1e-6)
+        assert item.final_score == pytest.approx(expected_final, abs=1e-6)

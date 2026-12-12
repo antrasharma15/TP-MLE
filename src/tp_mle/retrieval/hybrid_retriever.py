@@ -85,7 +85,7 @@ def compute_keyword_score(query: str, memory: Memory) -> float:
     if not query_tokens:
         return 0.0
 
-    memory_text = f"{memory.fact} {memory.slot_key.replace('.', ' ')}"
+    memory_text = f"{memory.fact} {memory.slot_key.replace('.', ' ').replace('_', ' ')}"
     memory_tokens = _tokenize_keywords(memory_text)
     if not memory_tokens:
         return 0.0
@@ -293,6 +293,8 @@ class HybridRetriever:
                 relevance_score=relevance,
                 effective_confidence=effective_conf,
                 task_domain=resolved_task_domain,
+                semantic_score=sem_score,
+                keyword_score=kw_score,
             )
 
             if not gate_decision.allowed:

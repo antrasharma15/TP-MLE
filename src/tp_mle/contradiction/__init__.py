@@ -13,6 +13,11 @@ from tp_mle.contradiction.schemas import (
     NLIRelation,
     NLIScores,
 )
+from tp_mle.contradiction.slot_policy import (
+    DEFAULT_SLOT_CARDINALITIES,
+    SlotCardinality,
+    SlotPolicyRegistry,
+)
 
 __all__ = [
     "BaseNLIBackend",
@@ -20,8 +25,11 @@ __all__ = [
     "ContradictionDetector",
     "ContradictionReport",
     "DEFAULT_NLI_MODEL_ID",
+    "DEFAULT_SLOT_CARDINALITIES",
     "HuggingFaceNLIBackend",
     "NLIPrediction",
     "NLIRelation",
     "NLIScores",
+    "SlotCardinality",
+    "SlotPolicyRegistry",
 ]

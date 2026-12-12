@@ -7,6 +7,7 @@ from tp_mle.contradiction.schemas import (
     NLIPrediction,
     NLIRelation,
 )
+from tp_mle.contradiction.slot_policy import SlotPolicyRegistry
 from tp_mle.models.schemas import Memory
 from tp_mle.storage.sqlite_store import SQLiteMemoryStore
 
@@ -23,10 +24,15 @@ class ContradictionDetector:
         self,
         store: SQLiteMemoryStore,
         nli_backend: BaseNLIBackend | None = None,
+        *,
+        slot_policy: SlotPolicyRegistry | None = None,
     ) -> None:
         self.store = store
         self.nli_backend: BaseNLIBackend = (
             nli_backend if nli_backend is not None else HuggingFaceNLIBackend()
+        )
+        self.slot_policy = (
+            slot_policy if slot_policy is not None else SlotPolicyRegistry()
         )
 
     @staticmethod
@@ -81,14 +87,21 @@ class ContradictionDetector:
         )
 
     def detect(self, new_memory: Memory) -> ContradictionReport:
-        """Check new_memory against all active memories sharing its slot_key."""
-        active_same_slot = self.store.list_active_memories_by_slot_key(
-            new_memory.slot_key
-        )
+        """Check new_memory against eligible active memories sharing its canonical slot."""
+        effective_slot = new_memory.canonical_slot_key or new_memory.slot_key
+        if hasattr(self.store, "list_active_contradiction_candidates"):
+            active_same_slot = self.store.list_active_contradiction_candidates(
+                effective_slot
+            )
+        else:
+            active_same_slot = self.store.list_active_memories_by_slot_key(
+                effective_slot
+            )
         candidates = [
             candidate
             for candidate in active_same_slot
             if candidate.memory_id != new_memory.memory_id
+            and self.slot_policy.should_compare(candidate, new_memory)
         ]
 
         results: list[ContradictionCheckResult] = []

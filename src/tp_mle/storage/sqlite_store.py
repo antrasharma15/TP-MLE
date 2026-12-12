@@ -3,16 +3,18 @@
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import json
 import math
 from pathlib import Path
 import sqlite3
 
-from tp_mle.models.schemas import Memory, MemoryConflict, MemoryStatus
+from tp_mle.models.schemas import Memory, MemoryConflict, MemoryPolarity, MemoryStatus
 
 _MEMORY_COLUMNS = (
     "memory_id, fact, slot_key, domain, source, "
     "source_trust, confidence, timestamp, last_verified_at, "
-    "verification_required, status"
+    "verification_required, status, "
+    "polarity, canonical_slot_key, canonical_domain, entity_mentions, sense_tags"
 )
 
 _CONFLICT_COLUMNS = (
@@ -86,12 +88,35 @@ class SQLiteMemoryStore:
                 conn.execute(
                     "ALTER TABLE memories ADD COLUMN verification_required INTEGER NOT NULL DEFAULT 0"
                 )
+            if "polarity" not in existing_columns:
+                conn.execute(
+                    "ALTER TABLE memories ADD COLUMN polarity TEXT NOT NULL DEFAULT 'positive'"
+                )
+            if "canonical_slot_key" not in existing_columns:
+                conn.execute(
+                    "ALTER TABLE memories ADD COLUMN canonical_slot_key TEXT"
+                )
+            if "canonical_domain" not in existing_columns:
+                conn.execute(
+                    "ALTER TABLE memories ADD COLUMN canonical_domain TEXT"
+                )
+            if "entity_mentions" not in existing_columns:
+                conn.execute(
+                    "ALTER TABLE memories ADD COLUMN entity_mentions TEXT NOT NULL DEFAULT '[]'"
+                )
+            if "sense_tags" not in existing_columns:
+                conn.execute(
+                    "ALTER TABLE memories ADD COLUMN sense_tags TEXT NOT NULL DEFAULT '[]'"
+                )
 
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_status ON memories (status)"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_slot_key ON memories (slot_key)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_memories_canonical_slot ON memories (canonical_slot_key)"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_domain ON memories (domain)"
@@ -147,9 +172,20 @@ class SQLiteMemoryStore:
         return ts.isoformat()
 
     @staticmethod
-    def _row_to_memory(row: sqlite3.Row) -> Memory:
+    def _parse_json_list(raw: str | None) -> list[str]:
+        if not raw:
+            return []
+        try:
+            loaded = json.loads(raw)
+        except (TypeError, ValueError):
+            return []
+        return [str(x) for x in loaded] if isinstance(loaded, list) else []
+
+    @classmethod
+    def _row_to_memory(cls, row: sqlite3.Row) -> Memory:
         """Convert a SQLite Row into a validated Memory instance."""
         raw_verified_at = row["last_verified_at"]
+        raw_polarity = row["polarity"] or MemoryPolarity.POSITIVE.value
         return Memory(
             memory_id=row["memory_id"],
             fact=row["fact"],
@@ -166,6 +202,11 @@ class SQLiteMemoryStore:
             ),
             verification_required=bool(row["verification_required"]),
             status=MemoryStatus(row["status"]),
+            polarity=MemoryPolarity(raw_polarity),
+            canonical_slot_key=row["canonical_slot_key"],
+            canonical_domain=row["canonical_domain"],
+            entity_mentions=cls._parse_json_list(row["entity_mentions"]),
+            sense_tags=cls._parse_json_list(row["sense_tags"]),
         )
 
     @staticmethod
@@ -199,7 +240,7 @@ class SQLiteMemoryStore:
         conn.execute(
             f"""
             INSERT INTO memories ({_MEMORY_COLUMNS})
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 memory.memory_id,
@@ -213,6 +254,11 @@ class SQLiteMemoryStore:
                 verified_at_str,
                 int(memory.verification_required),
                 memory.status.value,
+                memory.polarity.value,
+                memory.canonical_slot_key,
+                memory.canonical_domain,
+                json.dumps(memory.entity_mentions),
+                json.dumps(memory.sense_tags),
             ),
         )
 
@@ -258,6 +304,22 @@ class SQLiteMemoryStore:
                 ORDER BY timestamp DESC
                 """,
                 (MemoryStatus.ACTIVE.value, slot_key),
+            ).fetchall()
+        return [self._row_to_memory(row) for row in rows]
+
+    def list_active_contradiction_candidates(
+        self, canonical_slot_key: str
+    ) -> list[Memory]:
+        """Return active memories matching canonical_slot_key across slot_key and canonical_slot_key."""
+        with self._connection() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT {_MEMORY_COLUMNS}
+                FROM memories
+                WHERE status = ? AND (slot_key = ? OR canonical_slot_key = ?)
+                ORDER BY timestamp DESC
+                """,
+                (MemoryStatus.ACTIVE.value, canonical_slot_key, canonical_slot_key),
             ).fetchall()
         return [self._row_to_memory(row) for row in rows]
 

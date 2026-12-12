@@ -5,15 +5,16 @@ from datetime import datetime, timezone
 import math
 import uuid
 
+from tp_mle.config import TPMLESettings, configure_hf_cache
 from tp_mle.context.audit_logger import AuditLogger, SQLiteAuditStore
 from tp_mle.context.context_builder import ContextBuilder, _normalize_fact_key
 from tp_mle.contradiction.detector import ContradictionDetector
-from tp_mle.contradiction.nli_backend import BaseNLIBackend
+from tp_mle.contradiction.nli_backend import BaseNLIBackend, HuggingFaceNLIBackend
 from tp_mle.decay.temporal_decay import TemporalDecayCalculator
 from tp_mle.extraction.fact_extractor import FactExtractor
 from tp_mle.extraction.provenance import MemorySource, get_source_trust
 from tp_mle.invalidation.bayesian_updater import BayesianUpdater
-from tp_mle.lifecycle.audit_store import (
+from tp_mle.lifecycle import (
     LifecycleAuditLogger,
     SQLiteLifecycleAuditStore,
 )
@@ -31,7 +32,13 @@ from tp_mle.models.schemas import Memory, MemoryConflict, MemoryStatus
 from tp_mle.retrieval.hybrid_retriever import HybridRetriever
 from tp_mle.retrieval.schemas import RetrievalQuery
 from tp_mle.storage.sqlite_store import SQLiteMemoryStore
-from tp_mle.storage.vector_store import BaseVectorStore
+from tp_mle.storage.vector_store import (
+    BaseEmbeddingBackend,
+    BaseVectorStore,
+    ChromaVectorStore,
+    SentenceTransformerEmbeddingBackend,
+    StructuredEmbeddingFormatter,
+)
 
 DEFAULT_CONFIRMATION_STRENGTH = 0.50
 DEFAULT_MAX_CONFIDENCE = 0.98
@@ -980,3 +987,61 @@ class LifecycleEngine:
             built_context=built_context,
             audit_record=audit_record,
         )
+
+
+def build_lifecycle_engine(
+    settings: TPMLESettings | None = None,
+    *,
+    store: SQLiteMemoryStore | None = None,
+    vector_store: BaseVectorStore | None = None,
+    embedding_backend: BaseEmbeddingBackend | None = None,
+    nli_backend: BaseNLIBackend | None = None,
+    warm_up: bool = False,
+) -> LifecycleEngine:
+    """Construct a LifecycleEngine configured for real NLI and embedding models.
+
+    Preserves lazy model loading unless `warm_up=True` is explicitly requested,
+    and routes Hugging Face / SentenceTransformers caches to `settings.hf_cache_dir`.
+    """
+    cfg = settings if settings is not None else TPMLESettings.from_env()
+    cache_dir = configure_hf_cache(cfg.hf_cache_dir)
+
+    resolved_store = store if store is not None else SQLiteMemoryStore(cfg.sqlite_db_path)
+
+    if embedding_backend is None and vector_store is None:
+        embedding_backend = SentenceTransformerEmbeddingBackend(
+            model_id=cfg.embedding_model,
+            device=cfg.model_device,
+            cache_folder=cache_dir,
+            local_files_only=cfg.local_files_only,
+        )
+
+    if vector_store is None:
+        assert embedding_backend is not None
+        vector_store = ChromaVectorStore(
+            embedding_backend=embedding_backend,
+            collection_name=cfg.chroma_collection_name,
+            persist_directory=cfg.chroma_persist_dir,
+            embedding_formatter=StructuredEmbeddingFormatter(),
+        )
+
+    if nli_backend is None:
+        nli_backend = HuggingFaceNLIBackend(
+            model_id=cfg.nli_model,
+            device=cfg.model_device,
+            cache_dir=cache_dir,
+            local_files_only=cfg.local_files_only,
+        )
+
+    if warm_up:
+        if isinstance(embedding_backend, SentenceTransformerEmbeddingBackend):
+            embedding_backend.warm_up()
+        if isinstance(nli_backend, HuggingFaceNLIBackend):
+            nli_backend.warm_up()
+
+    return LifecycleEngine(
+        store=resolved_store,
+        vector_store=vector_store,
+        nli_backend=nli_backend,
+        hmac_secret=cfg.hmac_secret,
+    )

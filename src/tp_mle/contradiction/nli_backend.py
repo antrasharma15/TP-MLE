@@ -2,8 +2,11 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
+from pathlib import Path
+import threading
 from typing import Any
 
+from tp_mle.config import configure_hf_cache
 from tp_mle.contradiction.schemas import NLIPrediction, NLIRelation, NLIScores
 
 DEFAULT_NLI_MODEL_ID = "cross-encoder/nli-deberta-v3-small"
@@ -39,31 +42,71 @@ class HuggingFaceNLIBackend(BaseNLIBackend):
         label_map: Mapping[int, NLIRelation] | None = None,
         tokenizer: Any = None,
         model: Any = None,
+        cache_dir: str | Path | None = None,
+        local_files_only: bool = False,
+        max_length: int | None = None,
     ) -> None:
         self.model_id = model_id
         self.device = device
         self._explicit_label_map = dict(label_map) if label_map is not None else None
         self._tokenizer = tokenizer
         self._model = model
+        self.cache_dir = Path(cache_dir) if cache_dir is not None else None
+        self.local_files_only = local_files_only
+        self.max_length = max_length
         self._resolved_label_map: dict[int, NLIRelation] | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def is_loaded(self) -> bool:
+        """Return True when tokenizer and model are initialized."""
+        return self._tokenizer is not None and self._model is not None
+
+    def warm_up(self) -> None:
+        """Eagerly load tokenizer and model weights into memory."""
+        self._ensure_loaded()
 
     def _ensure_loaded(self) -> None:
         """Lazily load tokenizer and sequence-classification model on first use."""
-        if self._tokenizer is None or self._model is None:
-            from transformers import AutoModelForSequenceClassification, AutoTokenizer
+        if self._tokenizer is not None and self._model is not None and self._resolved_label_map is not None:
+            return
 
-            if self._tokenizer is None:
-                self._tokenizer = AutoTokenizer.from_pretrained(self.model_id)
-            if self._model is None:
-                self._model = AutoModelForSequenceClassification.from_pretrained(
-                    self.model_id
-                )
-                if self.device is not None:
-                    self._model.to(self.device)
-                self._model.eval()
+        with self._lock:
+            if self._tokenizer is None or self._model is None:
+                if self.cache_dir is not None:
+                    configure_hf_cache(self.cache_dir)
 
-        if self._resolved_label_map is None:
-            self._resolved_label_map = self._build_label_map()
+                from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+                load_kwargs: dict[str, Any] = {}
+                if self.cache_dir is not None:
+                    load_kwargs["cache_dir"] = str(self.cache_dir / "hub")
+                if self.local_files_only:
+                    load_kwargs["local_files_only"] = True
+
+                if self._tokenizer is None:
+                    try:
+                        self._tokenizer = AutoTokenizer.from_pretrained(
+                            self.model_id, **load_kwargs
+                        )
+                    except (ImportError, ValueError, RuntimeError) as exc:
+                        if "sentencepiece" in str(exc).lower():
+                            raise RuntimeError(
+                                f"Loading tokenizer for {self.model_id!r} requires the "
+                                "'sentencepiece' package. Install it in .venv and re-run."
+                            ) from exc
+                        raise
+
+                if self._model is None:
+                    self._model = AutoModelForSequenceClassification.from_pretrained(
+                        self.model_id, **load_kwargs
+                    )
+                    if self.device is not None:
+                        self._model.to(self.device)
+                    self._model.eval()
+
+            if self._resolved_label_map is None:
+                self._resolved_label_map = self._build_label_map()
 
     def _build_label_map(self) -> dict[int, NLIRelation]:
         """Resolve class index -> NLIRelation from explicit map or model config."""
@@ -101,11 +144,17 @@ class HuggingFaceNLIBackend(BaseNLIBackend):
         assert self._model is not None
         assert self._resolved_label_map is not None
 
+        tokenizer_kwargs: dict[str, Any] = {
+            "return_tensors": "pt",
+            "truncation": True,
+        }
+        if self.max_length is not None:
+            tokenizer_kwargs["max_length"] = self.max_length
+
         encoded = self._tokenizer(
             premise,
             hypothesis,
-            return_tensors="pt",
-            truncation=True,
+            **tokenizer_kwargs,
         )
         if self.device is not None:
             encoded = {

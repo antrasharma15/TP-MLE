@@ -15,6 +15,13 @@ class MemoryStatus(str, Enum):
     SUPPRESSED = "suppressed"
 
 
+class MemoryPolarity(str, Enum):
+    """Polarity of a factual claim (positive assertion vs negated claim)."""
+
+    POSITIVE = "positive"
+    NEGATIVE = "negative"
+
+
 class Memory(BaseModel):
     """Structured representation of a single long-term memory record."""
 
@@ -70,6 +77,26 @@ class Memory(BaseModel):
     status: MemoryStatus = Field(
         default=MemoryStatus.ACTIVE,
         description="Current lifecycle status of the memory.",
+    )
+    polarity: MemoryPolarity = Field(
+        default=MemoryPolarity.POSITIVE,
+        description="Whether the extracted fact is a positive or negative assertion.",
+    )
+    canonical_slot_key: str | None = Field(
+        default=None,
+        description="Underlying subject-attribute slot key preserved across polarity.",
+    )
+    canonical_domain: str | None = Field(
+        default=None,
+        description="Underlying semantic domain preserved across polarity.",
+    )
+    entity_mentions: list[str] = Field(
+        default_factory=list,
+        description="Canonicalized entity/value mentions associated with this fact.",
+    )
+    sense_tags: list[str] = Field(
+        default_factory=list,
+        description="Conservative disambiguation sense tags (e.g., 'tech:rust', 'non_tech:rust').",
     )
 
 

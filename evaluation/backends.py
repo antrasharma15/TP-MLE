@@ -5,6 +5,7 @@ import re
 
 import numpy as np
 
+from tp_mle.config import configure_hf_cache, resolve_hf_cache_dir
 from tp_mle.contradiction.nli_backend import BaseNLIBackend, HuggingFaceNLIBackend
 from tp_mle.contradiction.schemas import NLIPrediction, NLIRelation, NLIScores
 from tp_mle.storage.vector_store import (
@@ -99,5 +100,15 @@ class EvaluationMockNLIBackend(BaseNLIBackend):
 def build_backends(*, live: bool = False) -> tuple[BaseEmbeddingBackend, BaseNLIBackend]:
     """Return offline deterministic backends by default, or live HF/ST backends if requested."""
     if live:
-        return SentenceTransformerEmbeddingBackend(), HuggingFaceNLIBackend()
+        cache_dir = configure_hf_cache(resolve_hf_cache_dir())
+        return (
+            SentenceTransformerEmbeddingBackend(
+                device="cpu",
+                cache_folder=cache_dir,
+            ),
+            HuggingFaceNLIBackend(
+                device="cpu",
+                cache_dir=cache_dir,
+            ),
+        )
     return EvaluationMockEmbeddingBackend(), EvaluationMockNLIBackend()

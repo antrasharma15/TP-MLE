@@ -7,16 +7,80 @@ never downloads its default embedding model automatically.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+import threading
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from tp_mle.config import configure_hf_cache
 from tp_mle.models.schemas import Memory, MemoryStatus
 from tp_mle.storage.sqlite_store import SQLiteMemoryStore
 
 DEFAULT_EMBEDDING_MODEL_ID = "sentence-transformers/all-MiniLM-L6-v2"
+
+DEFAULT_SLOT_EMBEDDING_DESCRIPTIONS: dict[str, str] = {
+    "project.frontend_framework": (
+        "frontend web application UI framework component view navbar layout styling"
+    ),
+    "project.backend_framework": (
+        "backend API server REST endpoint routing authentication middleware"
+    ),
+    "project.database": (
+        "database SQL relational NoSQL cache persistence storage query latency"
+    ),
+    "project.tech_stack": "software technology stack engineering tools",
+    "user.preferred_language": "preferred programming language software coding",
+    "team.lead": "team lead engineering manager supervisor reporting",
+    "user.role": "user job role title engineering profile",
+    "user.location": "personal residence home city location",
+    "user.name": "user personal name identity",
+    "project.deadline": "project release deadline due date milestone schedule",
+    "project.status": "project current progress status milestone",
+}
+
+
+class BaseEmbeddingFormatter(ABC):
+    """Abstract formatter turning a Memory into the text encoded for vector search."""
+
+    @abstractmethod
+    def format(self, memory: Memory) -> str:
+        """Return the string representation to embed for `memory`."""
+
+
+class StructuredEmbeddingFormatter(BaseEmbeddingFormatter):
+    """Enriches structured non-general memories with domain and slot descriptions.
+
+    Raw `Memory.fact` remains untouched for display, ContextBuilder, and NLI.
+    `general.fact` memories stay unenriched by default to avoid inflating distractor matches.
+    """
+
+    def __init__(
+        self,
+        slot_descriptions: Mapping[str, str] | None = None,
+        *,
+        enrich_general: bool = False,
+    ) -> None:
+        self.slot_descriptions = (
+            dict(DEFAULT_SLOT_EMBEDDING_DESCRIPTIONS)
+            if slot_descriptions is None
+            else dict(slot_descriptions)
+        )
+        self.enrich_general = enrich_general
+
+    def format(self, memory: Memory) -> str:
+        slot = memory.slot_key.strip()
+        if slot == "general.fact" and not self.enrich_general:
+            return memory.fact
+
+        desc = self.slot_descriptions.get(slot)
+        if not desc:
+            if slot == "general.fact":
+                return memory.fact
+            readable_slot = slot.replace(".", " ").replace("_", " ")
+            return f"{memory.fact} ({memory.domain}: {readable_slot})"
+        return f"{memory.fact} ({memory.domain}: {desc})"
 
 
 class BaseEmbeddingBackend(ABC):
@@ -42,17 +106,44 @@ class SentenceTransformerEmbeddingBackend(BaseEmbeddingBackend):
         model_id: str = DEFAULT_EMBEDDING_MODEL_ID,
         device: str | None = None,
         model: Any = None,
+        cache_folder: str | Path | None = None,
+        local_files_only: bool = False,
     ) -> None:
         self.model_id = model_id
         self.device = device
         self._model = model
+        self.cache_folder = Path(cache_folder) if cache_folder is not None else None
+        self.local_files_only = local_files_only
+        self._lock = threading.Lock()
+
+    @property
+    def is_loaded(self) -> bool:
+        """Return True when the SentenceTransformer model is initialized."""
+        return self._model is not None
+
+    def warm_up(self) -> None:
+        """Eagerly load the SentenceTransformer model into memory."""
+        self._ensure_loaded()
 
     def _ensure_loaded(self) -> None:
         """Load the SentenceTransformer model only when first needed."""
-        if self._model is None:
-            from sentence_transformers import SentenceTransformer
+        if self._model is not None:
+            return
 
-            self._model = SentenceTransformer(self.model_id, device=self.device)
+        with self._lock:
+            if self._model is None:
+                if self.cache_folder is not None:
+                    configure_hf_cache(self.cache_folder)
+
+                from sentence_transformers import SentenceTransformer
+
+                st_kwargs: dict[str, Any] = {"device": self.device}
+                if self.cache_folder is not None:
+                    st_kwargs["cache_folder"] = str(self.cache_folder)
+                if self.local_files_only:
+                    st_kwargs["local_files_only"] = True
+
+                self._model = SentenceTransformer(self.model_id, **st_kwargs)
 
     def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
         """Encode texts into normalized float vectors."""
@@ -128,12 +219,14 @@ class ChromaVectorStore(BaseVectorStore):
         collection_name: str = "tp_mle_memories",
         persist_directory: str | Path | None = None,
         client: Any = None,
+        embedding_formatter: BaseEmbeddingFormatter | Callable[[Memory], str] | None = None,
     ) -> None:
         self.embedding_backend = embedding_backend
         self.collection_name = collection_name
         self.persist_directory = (
             Path(persist_directory) if persist_directory is not None else None
         )
+        self.embedding_formatter = embedding_formatter
 
         if client is not None:
             self._client = client
@@ -203,13 +296,21 @@ class ChromaVectorStore(BaseVectorStore):
         """Index or update a single memory using explicit embeddings."""
         self.upsert_memories([memory])
 
+    def _format_embedding_text(self, memory: Memory) -> str:
+        if self.embedding_formatter is None:
+            return memory.fact
+        if isinstance(self.embedding_formatter, BaseEmbeddingFormatter):
+            return self.embedding_formatter.format(memory)
+        return self.embedding_formatter(memory)
+
     def upsert_memories(self, memories: Sequence[Memory]) -> None:
         """Index or update a batch of memories using explicit embeddings."""
         memory_list = list(memories)
         if not memory_list:
             return
 
-        embeddings = self.embedding_backend.embed_texts([m.fact for m in memory_list])
+        embed_inputs = [self._format_embedding_text(m) for m in memory_list]
+        embeddings = self.embedding_backend.embed_texts(embed_inputs)
         self._collection.upsert(
             ids=[m.memory_id for m in memory_list],
             embeddings=embeddings,
