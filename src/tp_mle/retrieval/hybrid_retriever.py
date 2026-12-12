@@ -234,6 +234,11 @@ class HybridRetriever:
             and (request.slot_key is None or mem.slot_key == request.slot_key)
         ]
 
+        unresolved_conflict_ids: set[str] = set()
+        for conflict in self.store.list_unresolved_conflicts():
+            unresolved_conflict_ids.add(conflict.existing_memory_id)
+            unresolved_conflict_ids.add(conflict.new_memory_id)
+
         selected_pool: list[RetrievedMemoryItem] = []
         verification_pool: list[RetrievedMemoryItem] = []
         blocked_pool: list[RetrievedMemoryItem] = []
@@ -311,6 +316,20 @@ class HybridRetriever:
                 risk=request.risk_level,
                 cost_of_checking=request.cost_of_checking,
             )
+            if (
+                mem.verification_required
+                or mem.memory_id in unresolved_conflict_ids
+            ):
+                doubt_result = doubt_result.model_copy(
+                    update={
+                        "passes_check": False,
+                        "action": DoubtAction.VERIFY_BEFORE_USE,
+                        "explanation": (
+                            f"{doubt_result.explanation} Escalated to VERIFY_BEFORE_USE "
+                            f"due to persistent verification_required / unresolved conflict."
+                        ),
+                    }
+                )
             item = RetrievedMemoryItem(
                 memory=mem,
                 semantic_score=sem_score,

@@ -319,11 +319,12 @@ class ContextBuilder:
                 assert raw_item.doubt_check is not None
                 if (
                     is_confirmed_pool
+                    and not raw_item.memory.verification_required
                     and raw_item.doubt_check.action == DoubtAction.USE_DIRECTLY
                 ):
                     confirmed_candidates.append(raw_item)
                 else:
-                    # Never promote VERIFY_BEFORE_USE items into Confirmed Context.
+                    # Never promote VERIFY_BEFORE_USE or verification_required items into Confirmed Context.
                     unverified_candidates.append(raw_item)
 
         _triage_pool(retrieval_result.selected_memories, is_confirmed_pool=True)

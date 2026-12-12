@@ -63,7 +63,31 @@ class Memory(BaseModel):
         default=None,
         description="UTC timestamp of the most recent explicit verification, if any.",
     )
+    verification_required: bool = Field(
+        default=False,
+        description="Whether this memory requires verification (e.g., due to an unresolved conflict).",
+    )
     status: MemoryStatus = Field(
         default=MemoryStatus.ACTIVE,
         description="Current lifecycle status of the memory.",
     )
+
+
+class MemoryConflict(BaseModel):
+    """Pairwise conflict record linking two active contradicting memories."""
+
+    conflict_id: str = Field(
+        default_factory=lambda: str(uuid.uuid4()),
+        min_length=1,
+    )
+    existing_memory_id: str
+    new_memory_id: str
+    slot_key: str
+    contradiction_score: float = Field(..., ge=0.0, le=1.0)
+    status: str = Field(default="unresolved", pattern="^(unresolved|resolved)$")
+    winning_memory_id: str | None = None
+    resolution_reason: str | None = None
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+    )
+    resolved_at: datetime | None = None
