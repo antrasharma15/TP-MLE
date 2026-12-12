@@ -57,7 +57,11 @@ class Memory(BaseModel):
     )
     timestamp: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc),
-        description="UTC timestamp when the memory was recorded or last verified.",
+        description="UTC timestamp when the memory was originally created/recorded.",
+    )
+    last_verified_at: datetime | None = Field(
+        default=None,
+        description="UTC timestamp of the most recent explicit verification, if any.",
     )
     status: MemoryStatus = Field(
         default=MemoryStatus.ACTIVE,

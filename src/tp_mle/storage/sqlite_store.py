@@ -1,16 +1,16 @@
 """SQLite storage backend for TP-MLE memory records."""
 
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
-from typing import Iterator
 
 from tp_mle.models.schemas import Memory, MemoryStatus
 
 _MEMORY_COLUMNS = (
     "memory_id, fact, slot_key, domain, source, "
-    "source_trust, confidence, timestamp, status"
+    "source_trust, confidence, timestamp, last_verified_at, status"
 )
 
 
@@ -49,7 +49,7 @@ class SQLiteMemoryStore:
             conn.close()
 
     def _initialize_db(self) -> None:
-        """Create the memories table and indexes if they do not already exist."""
+        """Create the memories table/indexes and migrate missing columns if needed."""
         with self._connection() as conn:
             conn.execute(
                 """
@@ -62,10 +62,18 @@ class SQLiteMemoryStore:
                     source_trust REAL NOT NULL CHECK (source_trust >= 0.0 AND source_trust <= 1.0),
                     confidence REAL NOT NULL CHECK (confidence >= 0.0 AND confidence <= 1.0),
                     timestamp TEXT NOT NULL,
+                    last_verified_at TEXT,
                     status TEXT NOT NULL CHECK (status IN ('active', 'superseded', 'suppressed'))
                 )
                 """
             )
+            existing_columns = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(memories)").fetchall()
+            }
+            if "last_verified_at" not in existing_columns:
+                conn.execute("ALTER TABLE memories ADD COLUMN last_verified_at TEXT")
+
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_status ON memories (status)"
             )
@@ -88,6 +96,7 @@ class SQLiteMemoryStore:
     @staticmethod
     def _row_to_memory(row: sqlite3.Row) -> Memory:
         """Convert a SQLite Row into a validated Memory instance."""
+        raw_verified_at = row["last_verified_at"]
         return Memory(
             memory_id=row["memory_id"],
             fact=row["fact"],
@@ -97,16 +106,26 @@ class SQLiteMemoryStore:
             source_trust=row["source_trust"],
             confidence=row["confidence"],
             timestamp=datetime.fromisoformat(row["timestamp"]),
+            last_verified_at=(
+                datetime.fromisoformat(raw_verified_at)
+                if raw_verified_at is not None
+                else None
+            ),
             status=MemoryStatus(row["status"]),
         )
 
     def insert_memory(self, memory: Memory) -> Memory:
         """Insert a new Memory record into SQLite and return it."""
+        verified_at_str = (
+            self._format_timestamp(memory.last_verified_at)
+            if memory.last_verified_at is not None
+            else None
+        )
         with self._connection() as conn:
             conn.execute(
                 f"""
                 INSERT INTO memories ({_MEMORY_COLUMNS})
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     memory.memory_id,
@@ -117,6 +136,7 @@ class SQLiteMemoryStore:
                     memory.source_trust,
                     memory.confidence,
                     self._format_timestamp(memory.timestamp),
+                    verified_at_str,
                     memory.status.value,
                 ),
             )
@@ -161,6 +181,60 @@ class SQLiteMemoryStore:
             ).fetchall()
         return [self._row_to_memory(row) for row in rows]
 
+    def list_active_memories_filtered(
+        self,
+        *,
+        domain: str | None = None,
+        slot_key: str | None = None,
+    ) -> list[Memory]:
+        """Return active memories matching optional domain and slot_key filters."""
+        clauses = ["status = ?"]
+        params: list[str] = [MemoryStatus.ACTIVE.value]
+
+        if domain is not None:
+            clauses.append("domain = ?")
+            params.append(domain)
+        if slot_key is not None:
+            clauses.append("slot_key = ?")
+            params.append(slot_key)
+
+        where_sql = " AND ".join(clauses)
+        with self._connection() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT {_MEMORY_COLUMNS}
+                FROM memories
+                WHERE {where_sql}
+                ORDER BY timestamp DESC
+                """,
+                params,
+            ).fetchall()
+        return [self._row_to_memory(row) for row in rows]
+
+    def get_memories_by_ids(self, memory_ids: Sequence[str]) -> list[Memory]:
+        """Batch-fetch Memory records by IDs in a single query per chunk (avoids N+1)."""
+        unique_ids = list(dict.fromkeys(memory_ids))
+        if not unique_ids:
+            return []
+
+        records_by_id: dict[str, Memory] = {}
+        chunk_size = 900
+        with self._connection() as conn:
+            for start in range(0, len(unique_ids), chunk_size):
+                chunk = unique_ids[start : start + chunk_size]
+                placeholders = ", ".join("?" for _ in chunk)
+                rows = conn.execute(
+                    f"SELECT {_MEMORY_COLUMNS} FROM memories WHERE memory_id IN ({placeholders})",
+                    chunk,
+                ).fetchall()
+                for row in rows:
+                    memory = self._row_to_memory(row)
+                    records_by_id[memory.memory_id] = memory
+
+        return [
+            records_by_id[mem_id] for mem_id in unique_ids if mem_id in records_by_id
+        ]
+
     def update_memory_status(
         self, memory_id: str, new_status: MemoryStatus | str
     ) -> bool:
@@ -170,6 +244,19 @@ class SQLiteMemoryStore:
             cursor = conn.execute(
                 "UPDATE memories SET status = ? WHERE memory_id = ?",
                 (validated_status.value, memory_id),
+            )
+        return cursor.rowcount > 0
+
+    def update_last_verified_at(
+        self, memory_id: str, verified_at: datetime | None = None
+    ) -> bool:
+        """Refresh last_verified_at without modifying creation timestamp; return True if updated."""
+        ts = verified_at if verified_at is not None else datetime.now(timezone.utc)
+        formatted = self._format_timestamp(ts)
+        with self._connection() as conn:
+            cursor = conn.execute(
+                "UPDATE memories SET last_verified_at = ? WHERE memory_id = ?",
+                (formatted, memory_id),
             )
         return cursor.rowcount > 0
 

@@ -219,6 +219,50 @@ def test_list_active_memories_by_slot_key_filters_slot_and_status(
     assert store.list_active_memories_by_slot_key("nonexistent.slot") == []
 
 
+def test_list_active_memories_filtered_and_batch_get_by_ids(
+    store: SQLiteMemoryStore,
+) -> None:
+    m1 = _make_memory(
+        memory_id="m-eng-fe",
+        fact="Uses Angular",
+        slot_key="project.frontend_framework",
+        domain="engineering",
+    )
+    m2 = _make_memory(
+        memory_id="m-eng-be",
+        fact="Uses FastAPI",
+        slot_key="project.backend_framework",
+        domain="engineering",
+    )
+    m3 = _make_memory(
+        memory_id="m-sup",
+        fact="Uses React",
+        slot_key="project.frontend_framework",
+        domain="engineering",
+        status=MemoryStatus.SUPERSEDED,
+    )
+    m4 = _make_memory(
+        memory_id="m-pref",
+        fact="Likes Python",
+        slot_key="user.preferred_language",
+        domain="preferences",
+    )
+    for item in (m1, m2, m3, m4):
+        store.insert_memory(item)
+
+    eng_only = store.list_active_memories_filtered(domain="engineering")
+    assert {m.memory_id for m in eng_only} == {"m-eng-fe", "m-eng-be"}
+
+    exact = store.list_active_memories_filtered(
+        domain="engineering", slot_key="project.frontend_framework"
+    )
+    assert [m.memory_id for m in exact] == ["m-eng-fe"]
+
+    batch = store.get_memories_by_ids(["m-pref", "missing", "m-eng-fe", "m-pref"])
+    assert [m.memory_id for m in batch] == ["m-pref", "m-eng-fe"]
+    assert store.get_memories_by_ids([]) == []
+
+
 def test_update_memory_status_transitions_and_validation(
     store: SQLiteMemoryStore,
 ) -> None:
