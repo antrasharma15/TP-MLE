@@ -15,7 +15,7 @@ env/
 .env.*
 !.env.example
 
-# Local databases, vector stores, and logs
+# Local databases, vector stores, logs, and evaluation outputs
 *.db
 *.sqlite*
 data/sqlite/*.db
@@ -24,6 +24,8 @@ data/chroma/*
 !data/chroma/.gitkeep
 data/logs/*
 !data/logs/.gitkeep
+evaluation/results/*
+!evaluation/results/.gitkeep
 
 # Hugging Face / local model caches
 .cache/
