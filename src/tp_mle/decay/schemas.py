@@ -15,7 +15,8 @@ class TemporalDecayResult(BaseModel):
     effective_confidence: float = Field(..., ge=0.0, le=1.0)
     confidence_drop: float = Field(..., ge=-1.0, le=1.0)
     half_life_days: float = Field(..., gt=0.0)
-    decay_lambda: float = Field(..., gt=0.0)
+    decay_alpha: float = Field(..., gt=0.0)
+    decay_beta: float = Field(..., gt=0.0)
     reference_timestamp: datetime | None
     evaluation_timestamp: datetime
     elapsed_days: float = Field(..., ge=0.0)

@@ -56,7 +56,7 @@ def test_exact_half_life_and_two_half_lives_calculation() -> None:
     )
     assert isinstance(at_one_half_life, TemporalDecayResult)
     assert at_one_half_life.half_life_days == pytest.approx(90.0)
-    assert at_one_half_life.decay_lambda == pytest.approx(math.log(2.0) / 90.0)
+    assert at_one_half_life.decay_beta == pytest.approx((90.0 / (math.sqrt(2.0) - 1.0)))  # alpha=2
     assert at_one_half_life.elapsed_days == pytest.approx(90.0)
     assert at_one_half_life.effective_confidence == pytest.approx(0.40, abs=1e-9)
     assert at_one_half_life.confidence_drop == pytest.approx(-0.40, abs=1e-9)
@@ -65,7 +65,21 @@ def test_exact_half_life_and_two_half_lives_calculation() -> None:
         memory, current_time=created + timedelta(days=180)
     )
     assert at_two_half_lives.elapsed_days == pytest.approx(180.0)
-    assert at_two_half_lives.effective_confidence == pytest.approx(0.20, abs=1e-9)
+    # Power-law (alpha=2): heavier tail than exponential's 0.20
+    beta = (90.0 / (math.sqrt(2.0) - 1.0))
+    assert at_two_half_lives.effective_confidence == pytest.approx(
+        0.80 * (beta / (beta + 180.0)) ** 2, abs=1e-9
+    )
+
+
+def test_alpha_keeps_half_life_and_changes_tail() -> None:
+    created = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    memory = _make_memory(domain="technology_stack", confidence=0.80, timestamp=created)
+    calc = TemporalDecayCalculator(alpha=1.0)
+    at_h = calc.compute_effective_confidence(memory, current_time=created + timedelta(days=90))
+    assert at_h.effective_confidence == pytest.approx(0.40, abs=1e-9)
+    at_2h = calc.compute_effective_confidence(memory, current_time=created + timedelta(days=180))
+    assert at_2h.effective_confidence == pytest.approx(0.80 * 90.0 / 270.0, abs=1e-9)
 
 
 def test_domain_specific_decay_rates_across_categories() -> None:
@@ -236,7 +250,7 @@ def test_reverification_timestamp_precedence_and_sqlite_refresh(tmp_path: Path) 
     )
     assert res_from_stored.reference_timestamp == reverified
     assert res_from_stored.elapsed_days == pytest.approx(10.0)
-    expected_10d = 0.90 * math.exp(-(math.log(2.0) / 90.0) * 10.0)
+    expected_10d = 0.90 * ((90.0 / (math.sqrt(2.0) - 1.0)) / ((90.0 / (math.sqrt(2.0) - 1.0)) + 10.0)) ** 2
     assert res_from_stored.effective_confidence == pytest.approx(expected_10d, abs=1e-9)
 
     # Explicit override takes highest precedence over memory.last_verified_at
@@ -347,7 +361,7 @@ def test_decay_calculation_does_not_mutate_memory_or_sqlite(tmp_path: Path) -> N
     res = calc.compute_effective_confidence(
         mem, current_time=created + timedelta(days=14)
     )
-    assert res.effective_confidence == pytest.approx(0.225, abs=1e-9)
+    assert res.effective_confidence == pytest.approx(0.90 * ((7.0 / (math.sqrt(2.0) - 1.0)) / (7.0 / (math.sqrt(2.0) - 1.0) + 14.0)) ** 2, abs=1e-9)
 
     # Original in-memory object and SQLite row must remain completely unchanged
     assert mem.confidence == pytest.approx(0.90)

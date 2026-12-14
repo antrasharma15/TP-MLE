@@ -10,6 +10,10 @@ Mathematical model (experimental; assumptions require empirical validation):
     O_post     = O_prior * (LR ** c)
     P(H | E)   = O_post / (1 + O_post)
 
+With a certain contradiction (c = 1) this is exactly the proposal's rule:
+    b' = b(1 - r) / [ b(1 - r) + (1 - b) r ]
+c < 1 tempers the update by the NLI model's own uncertainty.
+
 Log-odds arithmetic with small epsilon clamping is used to prevent division by
 zero and overflow when probabilities equal 0.0 or 1.0.
 

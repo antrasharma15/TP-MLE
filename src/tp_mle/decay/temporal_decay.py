@@ -1,8 +1,14 @@
-"""Dynamic domain-specific exponential temporal decay for TP-MLE.
+"""Dynamic domain-specific power-law temporal decay for TP-MLE.
 
-Formula (experimental; half-life defaults require empirical calibration):
-    lambda = ln(2) / half_life_days
-    C(t)   = C0 * exp(-lambda * t)
+Formula (as in the project proposal):
+    belief(t) = C0 * ( beta / (beta + t) ) ** alpha
+where C0 starts as trust(source) and t = days since last check.
+
+Each category is configured by its half-life h (days until belief halves);
+beta is derived so that belief(h) = C0 / 2:
+    beta = h / (2 ** (1 / alpha) - 1)
+Half-lives can be learned online from confirmations/refutations
+(see tp_mle.learning.OnlineCalibrator).
 
 Calculations are read-only and stateless: stored Memory.confidence and SQLite
 records are never overwritten when evaluating effective confidence.
@@ -17,6 +23,7 @@ from tp_mle.models.schemas import Memory
 
 _SECONDS_PER_DAY = 86_400.0
 DEFAULT_CATEGORY = "general"
+DEFAULT_DECAY_ALPHA = 2.0
 
 DEFAULT_DOMAIN_HALF_LIVES: dict[str, float] = {
     "temporary_deadline": 7.0,
@@ -56,6 +63,11 @@ def _validate_unit_interval(value: float, name: str) -> float:
     return float(value)
 
 
+def beta_from_half_life(half_life_days: float, alpha: float = DEFAULT_DECAY_ALPHA) -> float:
+    """beta such that (beta / (beta + h)) ** alpha == 0.5."""
+    return half_life_days / (2.0 ** (1.0 / alpha) - 1.0)
+
+
 def normalize_utc_datetime(ts: datetime) -> datetime:
     """Normalize naive datetimes as UTC and convert aware datetimes to UTC."""
     if ts.tzinfo is None:
@@ -72,7 +84,9 @@ class TemporalDecayCalculator:
         domain_aliases: Mapping[str, str] | None = None,
         slot_key_categories: Mapping[str, str] | None = None,
         default_category: str = DEFAULT_CATEGORY,
+        alpha: float = DEFAULT_DECAY_ALPHA,
     ) -> None:
+        self.alpha = _validate_positive_finite(alpha, "alpha")
         merged_half_lives = dict(DEFAULT_DOMAIN_HALF_LIVES)
         if domain_half_lives is not None:
             for key, value in domain_half_lives.items():
@@ -180,7 +194,7 @@ class TemporalDecayCalculator:
             memory.confidence, "memory.confidence"
         )
         decay_category, half_life_days = self.resolve_decay_category(memory)
-        decay_lambda = math.log(2.0) / half_life_days
+        decay_beta = beta_from_half_life(half_life_days, self.alpha)
 
         raw_ref_ts = self.select_reference_timestamp(
             memory, last_verified_at=last_verified_at
@@ -200,7 +214,11 @@ class TemporalDecayCalculator:
         else:
             effective_confidence = min(
                 1.0,
-                max(0.0, original_confidence * math.exp(-decay_lambda * elapsed_days)),
+                max(
+                    0.0,
+                    original_confidence
+                    * (decay_beta / (decay_beta + elapsed_days)) ** self.alpha,
+                ),
             )
             confidence_drop = effective_confidence - original_confidence
             if clamped_future:
@@ -211,9 +229,9 @@ class TemporalDecayCalculator:
                 )
             else:
                 explanation = (
-                    f"Applied exponential decay over {elapsed_days:.2f} days "
+                    f"Applied power-law decay over {elapsed_days:.2f} days "
                     f"for category '{decay_category}' (half_life={half_life_days:.1f}d, "
-                    f"lambda={decay_lambda:.6f}/day): "
+                    f"beta={decay_beta:.3f}, alpha={self.alpha:.3f}): "
                     f"{original_confidence:.4f} -> {effective_confidence:.4f}."
                 )
 
@@ -225,7 +243,8 @@ class TemporalDecayCalculator:
             effective_confidence=effective_confidence,
             confidence_drop=confidence_drop,
             half_life_days=half_life_days,
-            decay_lambda=decay_lambda,
+            decay_alpha=self.alpha,
+            decay_beta=decay_beta,
             reference_timestamp=ref_ts,
             evaluation_timestamp=eval_ts,
             elapsed_days=elapsed_days,

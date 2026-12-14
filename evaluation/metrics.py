@@ -258,7 +258,7 @@ def to_markdown_comparison_table(
     lines: list[str] = [
         "### Overall Comparison",
         "",
-        "| System | SMER (Scen.) ↓ | SMER (Item) ↓ | TLR (Scen.) ↓ | TLR (Item) ↓ | Strict FCS ↑ | Fact Recall ↑ | TCE Ratio ↑ | Mean Tokens | Token Red. | Mean Lat. (ms) |",
+        "| System | SMER (Scen.) ↓ | SMER (Item) ↓ | TLR (Scen.) ↓ | TLR (Item) ↓ | Factual Consistency (Strict FCS) ↑ | Fact Recall ↑ | TCE Ratio ↑ | Mean Tokens | Token Red. | Mean Lat. (ms) |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for agg in (overall_baseline, overall_tp_mle):

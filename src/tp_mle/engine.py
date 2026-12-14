@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from datetime import datetime, timezone
 import math
+from pathlib import Path
 import uuid
 
 from tp_mle.config import TPMLESettings, configure_hf_cache
@@ -14,6 +15,7 @@ from tp_mle.decay.temporal_decay import TemporalDecayCalculator
 from tp_mle.extraction.fact_extractor import FactExtractor
 from tp_mle.extraction.provenance import MemorySource, get_source_trust
 from tp_mle.invalidation.bayesian_updater import BayesianUpdater
+from tp_mle.learning import OnlineCalibrator
 from tp_mle.lifecycle import (
     LifecycleAuditLogger,
     SQLiteLifecycleAuditStore,
@@ -76,6 +78,7 @@ class LifecycleEngine:
         max_confidence: float = DEFAULT_MAX_CONFIDENCE,
         hmac_secret: str | bytes | None = None,
         raise_on_vector_error: bool = False,
+        calibrator: OnlineCalibrator | None = None,
     ) -> None:
         if not math.isfinite(confirmation_strength) or not 0.0 <= confirmation_strength <= 1.0:
             raise ValueError(
@@ -136,6 +139,54 @@ class LifecycleEngine:
         self.confirmation_strength = float(confirmation_strength)
         self.max_confidence = float(max_confidence)
         self.raise_on_vector_error = raise_on_vector_error
+
+        # Learn-from-checks: source trust + per-category half-lives.
+        self._calibration_path = (
+            None if store._is_in_memory else Path(store.db_path).with_suffix(".calibration.json")
+        )
+        if calibrator is not None:
+            self.calibrator = calibrator
+        elif self._calibration_path is not None:
+            self.calibrator = OnlineCalibrator.load(
+                self._calibration_path, alpha=self.decay_calculator.alpha
+            )
+        else:
+            self.calibrator = OnlineCalibrator(alpha=self.decay_calculator.alpha)
+        self._default_half_lives = dict(self.decay_calculator.domain_half_lives)
+        self._apply_calibration()
+
+    def _apply_calibration(self) -> None:
+        """Push learned trust and half-lives into extractor and decay calculator."""
+        self.decay_calculator.domain_half_lives.update(
+            self.calibrator.learned_half_lives(self._default_half_lives)
+        )
+        self.fact_extractor.trust_weights = self.calibrator.trust_weights()
+
+    def _learn(
+        self,
+        mem: Memory,
+        *,
+        changed: bool,
+        source_correct: bool | None,
+        at: datetime,
+    ) -> None:
+        """Record one check outcome for `mem` and update learned parameters."""
+        ref = self.decay_calculator.select_reference_timestamp(mem)
+        elapsed, *_ = self.decay_calculator.calculate_elapsed_days(ref, current_time=at)
+        category, _ = self.decay_calculator.resolve_decay_category(mem)
+        self.calibrator.observe_change(category, elapsed, changed)
+        if source_correct is not None:
+            self.calibrator.observe_source(mem.source, source_correct)
+        self._apply_calibration()
+        if self._calibration_path is not None:
+            self.calibrator.save(self._calibration_path)
+
+    def learned_parameters(self) -> dict[str, dict[str, float]]:
+        """Current learned source trust and category half-lives."""
+        return {
+            "source_trust": {s.value: t for s, t in self.calibrator.trust_weights().items()},
+            "half_life_days": dict(self.decay_calculator.domain_half_lives),
+        }
 
     @staticmethod
     def _normalize_utc(ts: datetime | None) -> datetime:
@@ -515,6 +566,11 @@ class LifecycleEngine:
             for mem_id, pre_mem in pre_snapshots.items():
                 post_mem = self.store.get_memory_by_id(mem_id)
                 assert post_mem is not None
+                if (
+                    post_mem.status == MemoryStatus.SUPERSEDED
+                    and pre_mem.status != MemoryStatus.SUPERSEDED
+                ):
+                    self._learn(pre_mem, changed=True, source_correct=None, at=recorded_at)
                 if post_mem.verification_required:
                     verification_ids_for_outcome.append(mem_id)
                 confidence_changes.append(
@@ -631,7 +687,7 @@ class LifecycleEngine:
                 f"Winning memory {winning_memory_id!r} must be ACTIVE, got {winning_mem.status.value!r}."
             )
 
-        source_trust = get_source_trust(source)
+        source_trust = get_source_trust(source, self.calibrator.trust_weights())
         ts = self._normalize_utc(resolved_at)
         prev_win_conf = winning_mem.confidence
         updated_win_conf = self._compute_confirmation_confidence(
@@ -651,6 +707,17 @@ class LifecycleEngine:
         post_winning = self.store.get_memory_by_id(winning_memory_id)
         post_losing = self.store.get_memory_by_id(losing_memory_id)
         assert post_winning is not None and post_losing is not None
+
+        # Winner's source was right and the fact survived. A losing *new* claim
+        # was wrong (source penalised); a losing *old* fact simply changed.
+        self._learn(winning_mem, changed=False, source_correct=True, at=ts)
+        loser_is_new = losing_memory_id == conflict.new_memory_id
+        self._learn(
+            losing_mem,
+            changed=not loser_is_new,
+            source_correct=False if loser_is_new else None,
+            at=ts,
+        )
 
         vector_synced, vector_error = self._sync_vector_changes(
             active_upserts=[post_winning],
@@ -751,7 +818,7 @@ class LifecycleEngine:
             )
 
         # Non-conflicted explicit confirmation
-        source_trust = get_source_trust(source)
+        source_trust = get_source_trust(source, self.calibrator.trust_weights())
         ts = self._normalize_utc(confirmed_at)
         prev_conf = mem.confidence
         updated_conf = self._compute_confirmation_confidence(prev_conf, source_trust)
@@ -763,6 +830,7 @@ class LifecycleEngine:
         )
         post_mem = self.store.get_memory_by_id(memory_id)
         assert post_mem is not None
+        self._learn(mem, changed=False, source_correct=True, at=ts)
 
         vector_synced, vector_error = self._sync_vector_changes(
             active_upserts=[post_mem], status_updates={}
@@ -855,6 +923,10 @@ class LifecycleEngine:
         )
         post_refuted = self.store.get_memory_by_id(memory_id)
         assert post_refuted is not None
+        # ponytail: a refutation counts as both "fact changed" and "source was wrong";
+        # split the two when the UI can ask the user which one it was.
+        if mem.status != MemoryStatus.SUPERSEDED:
+            self._learn(mem, changed=True, source_correct=False, at=ts)
 
         vector_synced, vector_error = self._sync_vector_changes(
             active_upserts=[],

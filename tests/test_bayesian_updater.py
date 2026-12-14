@@ -496,3 +496,11 @@ def test_repeated_evidence_compounds_sequentially_deduplication_deferred() -> No
 
     assert second.updated_confidence < first.updated_confidence
     assert second.eligible_for_superseding is True
+
+
+def test_full_contradiction_matches_proposal_formula() -> None:
+    """With c=1 the tempered update equals b' = b(1-r) / [b(1-r) + (1-b) r]."""
+    updater = BayesianUpdater()
+    for b, r in [(0.9, 0.9), (0.6, 0.95), (0.8, 0.7)]:
+        got = updater._tempered_posterior(b, r, 1.0)
+        assert got == pytest.approx(b * (1 - r) / (b * (1 - r) + (1 - b) * r), abs=1e-9)

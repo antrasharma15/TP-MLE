@@ -8,16 +8,21 @@ TP-MLE addresses these gaps by treating every memory as an evolving belief whose
 
 ---
 
-## Planned Capabilities
+## Capabilities (implemented)
 
-1. **Fact and Provenance Extraction** – Extract structured facts, slot keys, timestamps, and source metadata (e.g., user statement, tool output, agent inference).
-2. **Contradiction Detection via NLI** – Use Natural Language Inference (NLI) models to detect semantic conflicts between incoming and existing memories.
-3. **Source-Trust-Weighted Bayesian Confidence Updates** – Adjust memory belief scores dynamically using source reliability when corroborating or contradicting evidence arrives.
-4. **Time-Based Confidence Decay** – Apply temporal decay to confidence scores so unverified older memories lose certainty over time.
-5. **Task-Relevance Gating** – Filter out memories that do not fit the current task domain before prompt construction to prevent cross-domain leakage.
-6. **Hybrid Memory Retrieval** – Combine vector similarity search (ChromaDB) with structured SQLite filtering (status, slot keys, belief thresholds, and provenance).
-7. **Context Building and Audit Logging** – Assemble safe LLM prompt context (including verification/doubt checks for low-belief memories) and maintain an auditable lifecycle log.
-8. **Streamlit Dashboard** – Interactive UI for inspecting stored memories, provenance, belief decay curves, superseded records, and audit trails.
+Every memory gets a **belief score** and must pass three checks before it reaches the LLM prompt: *Is it still true? Does it fit this task? Is it safe to use, or should the agent check first?*
+
+1. **Fact + provenance extraction** – slot key (e.g. `project.frontend_framework`), timestamp, source (`user` / `tool` / `agent_inference`) and source trust. (`extraction/`)
+2. **Contradiction detection via NLI** – DeBERTa NLI cross-encoder compares a new fact with active facts. (`contradiction/`)
+3. **Bayesian invalidation** – `b' = b(1-r) / [b(1-r) + (1-b) r]` (tempered by NLI probability); below the threshold the old fact becomes `SUPERSEDED` and is never shown again, but stays in SQLite for audit. (`invalidation/`)
+4. **Power-law temporal decay** – `belief(t) = trust(source) × (β / (β + t))^α`, t = days since last check; β per fact category from its half-life (default α = 2). (`decay/`)
+5. **Learn from checks** – every confirmation / refutation / supersession updates source trust (Beta posterior) and each category's half-life (MLE on censored lifetimes); persisted to `<db>.calibration.json`. (`learning.py`)
+6. **Task gate** – blocks true-but-irrelevant memories (Python preference in a Kotlin task). (`retrieval/task_gate.py`)
+7. **Doubt check** – uses a memory directly only if `(1 - belief) × risk <= cost_of_checking`, otherwise puts it under *Unverified – confirm first*. (`retrieval/doubt_checker.py`)
+8. **Hybrid retrieval** – ChromaDB similarity + keyword + SQLite filters. (`retrieval/hybrid_retriever.py`)
+9. **Context builder + tamper-evident audit log** (HMAC) for every lifecycle event and every prompt built. (`context/`, `lifecycle/`)
+10. **FastAPI middleware** (`api/main.py`) and **Streamlit dashboard** (`dashboard/app.py`).
+11. **Evaluation** – 58 synthetic scenarios vs a conventional vector-RAG baseline (`evaluation/runner.py`) + public-benchmark adapter (`evaluation/public_benchmarks.py`, LongMemEval built in).
 
 ---
 
@@ -65,11 +70,11 @@ TP-MLE/
 │       ├── extraction/              # Fact & provenance extraction
 │       │   ├── __init__.py
 │       │   └── fact_extractor.py
-│       ├── lifecycle/               # NLI contradiction, Bayesian update, temporal decay
-│       │   ├── __init__.py
-│       │   ├── bayesian_update.py
-│       │   ├── nli_contradiction.py
-│       │   └── temporal_decay.py
+│       ├── learning.py              # Learn source trust + half-lives from checks
+│       ├── contradiction/           # NLI contradiction detection
+│       ├── invalidation/            # Bayesian belief update
+│       ├── decay/                   # Power-law temporal decay
+│       ├── lifecycle/               # Lifecycle audit store + schemas
 │       ├── models/                  # Pydantic data schemas
 │       │   ├── __init__.py
 │       │   └── schemas.py
@@ -107,7 +112,42 @@ TP-MLE/
 
 ---
 
-## Project Status
+## Running (Windows PowerShell, repo root)
 
-- **Current Phase:** Project scaffolding and environment verification complete.
-- **Next Steps:** Confirm Python runtime version / virtual environment setup, finalize data schemas (`src/tp_mle/models/schemas.py`), and build incrementally module by module.
+```powershell
+$env:PYTHONPATH = "src;."
+
+# Tests (fast, mock models)
+pytest -q --ignore=tests/test_live_models.py
+
+# API  -> http://127.0.0.1:8000/docs
+uvicorn api.main:app --reload
+
+# Dashboard (read-only view of data/sqlite/tp_mle.db)
+streamlit run dashboard/app.py
+
+# Synthetic evaluation (add --live for real NLI + embedding models)
+python -m evaluation.runner --dataset all --output-dir evaluation/results
+
+# Public benchmark: download longmemeval_oracle.json from
+# https://github.com/xiaowu0162/LongMemEval into data/benchmarks/, then
+python -m evaluation.public_benchmarks --format longmemeval `
+    --input data\benchmarks\longmemeval_oracle.json --limit 50 --live
+```
+
+Main API endpoints: `POST /memories/ingest`, `POST /context`, `GET /memories?status=`, `POST /memories/{id}/confirm|refute|refresh`, `GET /conflicts`, `POST /conflicts/{id}/resolve`, `GET /learning`, `GET /audit/lifecycle`, `GET /audit/retrieval`.
+
+## Results (synthetic, offline mock models, 58 scenarios)
+
+| System | Stale-Memory Error ↓ | Task Leakage ↓ | Factual Consistency ↑ | Fact Recall ↑ | Mean tokens |
+|---|---:|---:|---:|---:|---:|
+| Conventional vector-RAG baseline | 0.952 | 0.222 | 0.466 | 0.964 | 49.5 |
+| TP-MLE | **0.095** | **0.167** | **0.879** | 0.964 | 75.7 |
+
+TP-MLE uses ~53% more prompt tokens because it adds provenance/belief metadata and an *Unverified* section. Public-benchmark numbers (LongMemEval etc.) must be produced with `--live` on a machine with the models downloaded.
+
+## Known limitations
+
+- Fact extraction is rule-based; free-form chat (e.g. LongMemEval) yields fewer extracted facts than an LLM extractor would.
+- PersistBench / STALE / MemoryAgentBench need a one-time export to the common JSON case format described in `evaluation/public_benchmarks.py`.
+- A refutation is counted both as "fact changed" and "source was wrong" when learning.

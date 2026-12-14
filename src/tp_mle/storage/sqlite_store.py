@@ -293,6 +293,16 @@ class SQLiteMemoryStore:
             ).fetchall()
         return [self._row_to_memory(row) for row in rows]
 
+    def list_memories(self, status: MemoryStatus | None = None) -> list[Memory]:
+        """Return memories (optionally of one status), newest first. Used by API/dashboard."""
+        where, params = ("WHERE status = ?", (status.value,)) if status else ("", ())
+        with self._connection() as conn:
+            rows = conn.execute(
+                f"SELECT {_MEMORY_COLUMNS} FROM memories {where} ORDER BY timestamp DESC",
+                params,
+            ).fetchall()
+        return [self._row_to_memory(row) for row in rows]
+
     def list_active_memories_by_slot_key(self, slot_key: str) -> list[Memory]:
         """Return active memories matching a given slot_key, newest first."""
         with self._connection() as conn:

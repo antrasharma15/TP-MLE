@@ -45,3 +45,6 @@ data/hf_cache/
 .idea/
 .DS_Store
 Thumbs.db
+data/sqlite/*.calibration.json
+evaluation/results_public/
+data/benchmarks/
