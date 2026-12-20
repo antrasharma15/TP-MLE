@@ -9,6 +9,7 @@ Use a fresh DB for a clean demo (e.g. SQLITE_DB_PATH=data/sqlite/demo.db, delete
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import urllib.request
 
@@ -19,7 +20,7 @@ def call(method: str, path: str, body: dict | None = None):
     req = urllib.request.Request(
         URL + path,
         data=json.dumps(body).encode() if body is not None else None,
-        headers={"content-type": "application/json"},
+        headers={"content-type": "application/json", **({"x-api-key": os.environ["TP_MLE_API_KEY"]} if os.environ.get("TP_MLE_API_KEY") else {})},
         method=method,
     )
     with urllib.request.urlopen(req, timeout=600) as resp:
@@ -79,6 +80,22 @@ def main() -> None:
         call("POST", f"/memories/{mid}/refute", {"at": "2026-04-03T10:00:00Z"})
     after = call("GET", "/learning")["source_trust"]
     print(f" user trust before: {before['user']:.3f}  after 3 wrong facts: {after['user']:.3f}")
+    print("\n=== DEMO 4: telecom NOC case study (paper Section 4.2) ===")
+    call("POST", "/memories/ingest", {"text": "After the emergency failover the active IP is 172.16.10.5.",
+                                      "source": "tool", "timestamp": "2026-03-01T09:00:00Z"})
+    print(" Day 1  (tool): failover, active IP is backup 172.16.10.5")
+    call("POST", "/memories/ingest", {"text": "Maintenance log: primary link restored, the active IP is 172.16.10.1.",
+                                      "source": "tool", "timestamp": "2026-03-15T09:00:00Z"})
+    print(" Day 14 (tool): maintenance log, primary 172.16.10.1 restored")
+    call("POST", "/memories/ingest", {"text": "Monitoring check: the active IP 172.16.10.1 is reachable.",
+                                      "source": "tool", "timestamp": "2026-03-15T09:05:00Z"})
+    print(" Day 14 (tool): monitoring confirms 172.16.10.1")
+    for m in call("GET", "/memories"):
+        if "172.16" in m["fact"]:
+            print(f"   {m['status'].upper():<11} belief={m['confidence']:.2f}  {m['fact']}")
+    print(" Day 20: 'Packet drops reported. Which IP should the ping commands use?'")
+    show_context(context("Packet drops reported. Which IP should the ping commands use?", "network", "2026-03-21T09:00:00Z"))
+
     print("\nOpen the dashboard (streamlit run dashboard/app.py) to show the same data visually.")
 
 

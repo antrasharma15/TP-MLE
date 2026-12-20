@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from datetime import datetime, timezone
+import logging
 import math
 from pathlib import Path
 import uuid
@@ -1105,6 +1106,20 @@ def build_lifecycle_engine(
             local_files_only=cfg.local_files_only,
         )
 
+    fact_extractor = None
+    if cfg.fact_extractor == "ollama":
+        from tp_mle.extraction.fact_extractor import FactExtractor
+        from tp_mle.llm import OllamaClient, OllamaFactExtractor
+
+        client = OllamaClient(cfg.ollama_url, cfg.ollama_model)
+        if client.is_available():
+            fact_extractor = FactExtractor(backend=OllamaFactExtractor(client))
+        else:
+            logging.getLogger(__name__).warning(
+                "Ollama model %r not reachable at %s; using rule-based fact extraction.",
+                cfg.ollama_model, cfg.ollama_url,
+            )
+
     if warm_up:
         if isinstance(embedding_backend, SentenceTransformerEmbeddingBackend):
             embedding_backend.warm_up()
@@ -1115,5 +1130,6 @@ def build_lifecycle_engine(
         store=resolved_store,
         vector_store=vector_store,
         nli_backend=nli_backend,
+        fact_extractor=fact_extractor,
         hmac_secret=cfg.hmac_secret,
     )

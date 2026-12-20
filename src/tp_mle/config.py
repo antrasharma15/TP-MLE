@@ -10,11 +10,18 @@ from pydantic import BaseModel, Field
 
 DEFAULT_SQLITE_DB_PATH = Path("data/sqlite/tp_mle.db")
 DEFAULT_CHROMA_PERSIST_DIR = Path("data/chroma")
-DEFAULT_CHROMA_LIVE_COLLECTION = "tp_mle_memories_minilm_384_v2"
+# Multilingual by default (English, Hindi and 50+ languages).
+DEFAULT_CHROMA_LIVE_COLLECTION = "tp_mle_memories_multilingual_minilm_384"
 DEFAULT_AUDIT_LOG_PATH = Path("data/logs/audit.jsonl")
 DEFAULT_HF_CACHE_DIR = Path("D:/TP-MLE/data/hf_cache")
-DEFAULT_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-DEFAULT_NLI_MODEL = "cross-encoder/nli-deberta-v3-small"
+DEFAULT_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+DEFAULT_NLI_MODEL = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"
+# English-only alternatives (smaller and faster):
+#   EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
+#   NLI_MODEL=cross-encoder/nli-deberta-v3-small
+DEFAULT_FACT_EXTRACTOR = "ollama"  # "ollama" (falls back to rules if Ollama is down) or "rule"
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
+DEFAULT_OLLAMA_MODEL = "llama3.2"
 
 
 def resolve_project_root() -> Path:
@@ -63,6 +70,10 @@ class TPMLESettings(BaseModel):
     model_device: str | None = Field(default="cpu")
     local_files_only: bool = Field(default=False)
     hmac_secret: str | None = Field(default=None)
+    fact_extractor: str = Field(default=DEFAULT_FACT_EXTRACTOR)
+    ollama_url: str = Field(default=DEFAULT_OLLAMA_URL)
+    ollama_model: str = Field(default=DEFAULT_OLLAMA_MODEL)
+    api_key: str | None = Field(default=None)
 
     @classmethod
     def from_env(cls, env_file: str | Path | None = None) -> "TPMLESettings":
@@ -93,4 +104,8 @@ class TPMLESettings(BaseModel):
             model_device=_get("MODEL_DEVICE", "cpu"),
             local_files_only=local_only_raw in {"1", "true", "yes", "on"},
             hmac_secret=_get("TP_MLE_HMAC_SECRET"),
+            fact_extractor=(_get("FACT_EXTRACTOR", DEFAULT_FACT_EXTRACTOR) or DEFAULT_FACT_EXTRACTOR).strip().lower(),
+            ollama_url=_get("OLLAMA_URL", DEFAULT_OLLAMA_URL) or DEFAULT_OLLAMA_URL,
+            ollama_model=_get("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL) or DEFAULT_OLLAMA_MODEL,
+            api_key=_get("TP_MLE_API_KEY"),
         )

@@ -1,0 +1,318 @@
+a=<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TP-MLE Literature Survey</title>
+<style>
+  @page {
+    size: A4;
+    margin: 2.54cm 2.54cm 2.54cm 2.54cm;
+    @bottom-center { content: counter(page); font-family: "Times New Roman", serif; font-size: 10pt; }
+  }
+  html { font-family: "Times New Roman", Times, serif; font-size: 12pt; color: #000; }
+  body { margin: 0; }
+  p { margin: 0 0 6pt 0; line-height: 1.68; text-align: justify; hyphens: none; }
+  h1.title { font-size: 16pt; font-weight: bold; text-align: center; line-height: 1.6; margin: 0 0 4pt 0; }
+  h2.subtitle { font-size: 14pt; font-weight: bold; text-align: center; margin: 0 0 14pt 0; }
+  .authors { text-align: center; line-height: 1.75; margin-bottom: 12pt; }
+  .authors b { font-size: 12pt; }
+  h2.sec { font-size: 14pt; font-weight: bold; margin: 14pt 0 4pt 0; break-after: avoid; }
+  h2.abs { margin-top: 6pt; }
+  h3 { font-size: 12pt; font-weight: bold; font-style: italic; margin: 10pt 0 4pt 0; break-after: avoid; }
+  .eq { text-align: center; font-style: italic; margin: 4pt 0 8pt 0; line-height: 1.6; break-inside: avoid; }
+  .eq .n { font-style: normal; display: inline-block; margin-left: 28pt; }
+  .eq.small { font-size: 11pt; }
+  ol.gaps { margin: 0 0 6pt 0; padding-left: 36pt; }
+  ol.gaps li { line-height: 1.68; text-align: justify; margin-bottom: 4pt; padding-left: 4pt; }
+  .caption { font-size: 11pt; font-weight: bold; margin: 8pt 0 3pt 0; break-after: avoid; }
+  table { border-collapse: collapse; width: 100%; margin: 0 0 10pt 0; }
+  th, td { border: 0.75pt solid #808080; padding: 3pt 5pt; vertical-align: top; }
+  th { background: #d9d9d9; font-weight: normal; text-align: left; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  table.lit td, table.lit th { font-size: 12pt; line-height: 1.25; text-align: left; }
+  table.lit td:nth-child(2), table.lit td:nth-child(3), table.lit td:nth-child(4) { text-align: justify; }
+  table.res td, table.res th { font-size: 10.5pt; line-height: 1.25; }
+  table.res td.num, table.res th.num { text-align: center; }
+  table.res td.best { font-weight: bold; }
+  table.kv td, table.kv th { font-size: 10.5pt; line-height: 1.3; }
+  table.kv td:first-child { width: 32%; }
+  .note { font-size: 10pt; line-height: 1.35; margin: -6pt 0 10pt 0; text-align: justify; }
+  .refs p { line-height: 1.5; padding-left: 26pt; text-indent: -26pt; text-align: left; font-size: 11pt; margin-bottom: 5pt; }
+  .keep { break-inside: avoid; }
+  code { font-family: "Times New Roman", serif; font-style: italic; }
+</style>
+</head>
+<body>
+
+<h1 class="title">Selective Forgetting and Temporal Memory Management for Long-Lived AI Agents in Enterprise Environments</h1>
+<h2 class="subtitle">TPMLE: Temporal Provenance Aware Memory Lifecycle Engine</h2>
+<div class="authors">
+  <b>Antra Sharma &amp; Tammana Mehta</b><br>
+  26MCA0194 &amp; 26MCA0207<br>
+  Department of Computer Applications<br>
+  Vellore Institute of Technology<br>
+  Vellore, Tamil Nadu, India
+</div>
+
+<h2 class="sec abs">ABSTRACT</h2>
+<p>Enterprise AI agents depend on long-term memory, but most current memory systems keep it as an append-only store that is searched by semantic similarity. Similarity does not show whether a fact is still valid, so outdated facts stay in the prompt, contradictory entries pile up, and preferences from one task leak into unrelated tasks. This study proposes TP-MLE (Temporal-Provenance Aware Memory Lifecycle Engine), a standalone Python middleware that manages the full lifecycle of every memory outside the language model. It combines three mechanisms: per-domain confidence decay based on domain-specific half-lives, contradiction detection using natural language inference (NLI) followed by a source-trust-weighted Bayesian confidence update, and two-stage task-relevance gating before the prompt is built. The study reviews fifteen references on agent memory architectures, forgetting, temporal and long-term memory benchmarks, knowledge editing, and memory governance. The review shows that existing work stores, pages, or fades memories, or measures the use of outdated memory, but none combines probabilistic, source-weighted invalidation with decay and task gating in one layer that works with any language model. TP-MLE was implemented and evaluated against a conventional vector-RAG memory baseline on 58 evolving-dialogue scenarios, on the public LongMemEval benchmark, and on a telecom network operations (NOC) case study. With real multilingual NLI and embedding models, TP-MLE reduced the Stale-Memory Error Rate (SMER) from 100% to 0% and the Task Leakage Rate (TLR) from 83.3% to 0%, and raised the Factual Consistency Score (FCS) from 0.293 to 0.931, at the cost of 4.5 percentage points of fact recall and 28.6% more context tokens. On LongMemEval it retrieved the answer-bearing turns at least as well as the baseline.</p>
+
+<h2 class="sec">1. INTRODUCTION</h2>
+<p>Large language model (LLM) agents are increasingly used in enterprise settings where the information they depend on keeps changing. Network configurations, codebases, and domain rules are revised regularly, so a correct answer depends on what is true now and not on what was true when the information was first stored. To work across sessions, such agents need long-term memory. In most current systems, however, this memory is an append-only store that is searched by semantic similarity.</p>
+<p>This design has a basic weakness: similarity measures how close a stored fact is to a query, not whether the fact is still valid. MemGPT [1] extends the usable context of a model by paging information between a working memory and an archival store, but the LLM itself decides what to edit or delete, so forgetting depends on the model’s judgment. Generative Agents [2] retrieve memories by recency, importance, and relevance, but older memories are only faded by recency and are never checked against newer ones. Production systems such as Mem0 and Zep [5] add structured extraction, update logic, and fact-validity tracking, but they update mostly by overwriting entries or recording validity periods. As a result, outdated and contradictory facts build up in the prompt. This raises the risk of wrong answers and wastes context tokens.</p>
+<p>Three failure modes follow from this. The first is stale memory. If a server address changes from 10.0.1.5 to 10.0.9.1 but the old entry is still retrievable, the agent may issue a command against the wrong host. The second is memory leakage. A preference stored in one session, such as “I only write Python,” may be injected into an unrelated task, such as an Android application written in Kotlin. The third is the absence of automatic forgetting. Most tools need manual deletion, so memory keeps growing.</p>
+<p>The importance of changing facts is already shown in the literature. FreshQA [10] showed that LLMs struggle when the correct answer depends on the date, although it covers general world knowledge and not private, evolving context. LoCoMo [11] evaluates very long-term conversational memory of LLM agents. Memora [12] introduces the FAMA metric, which penalizes answers that use outdated or invalidated memory. These benchmarks diagnose the problem, but they do not propose a mechanism to solve it.</p>
+<p>Several studies address parts of the mechanism. MemoryBank [3] applies an Ebbinghaus-style forgetting curve so that rarely used memories weaken. This models how likely a memory is to be recalled, not whether it is true. HippoRAG [4], Reflective Memory Management [6], a topic-based vector database [7], and a hierarchical memory model for multi-agent systems [8] improve how memories are organized and retrieved, and a roadmap by Pan et al. [9] shows how knowledge graphs add structure to LLMs. None of these specifies what should happen when a stored fact is contradicted. Knowledge-editing methods such as ROME and MEMIT [13] change facts inside the model weights, which is computationally heavy, hard to audit, and unsuited to per-user session memory. Reflexion and Self-RAG [14] let a model critique its own outputs, but they still rely on the model to notice contradictions. Recent preprints, MemArchitect and FadeMem [15], move decay and conflict handling outside the model, but they rely on rule-based policies or LLM judgment. To the best of our knowledge, no reviewed work combines source-weighted probabilistic invalidation with per-domain decay and task-relevance gating.</p>
+<p>This paper addresses that gap by proposing TP-MLE (Temporal-Provenance Aware Memory Lifecycle Engine), a standalone middleware between the user interface and the LLM backend. It records the source of each memory, fades unused memories according to a domain-specific half-life, retires memories contradicted by new evidence through natural language inference and a source-trust-weighted Bayesian update, and holds back valid memories that do not fit the active task. The main contributions of this work are: (i) a structured review of fifteen references on agent memory, forgetting, temporal benchmarks, knowledge editing, and memory governance; (ii) the identification of research gaps that none of these studies closes on its own; (iii) a lifecycle architecture that combines confidence decay, Bayesian invalidation, and task-relevance gating; and (iv) an open-source implementation of this architecture, evaluated on 58 evolving-dialogue scenarios, the LongMemEval benchmark [16], and a telecom network operations case study, with the complete hardware, software, and parameter settings needed to reproduce the results.</p>
+<p>The remainder of the paper is organized as follows. Section 2 reviews the literature in five areas and summarizes it in a comparison table, Section 3 analyzes the research gap, Section 4 presents the system architecture, its implementation, and the evaluation setup, Section 5 reports and discusses the results, and Section 6 concludes the paper.</p>
+
+<h2 class="sec">2. LITERATURE REVIEW</h2>
+<p>This review covers fifteen references in five areas: memory architectures and retrieval for LLM agents, forgetting and memory decay, temporal and long-term memory benchmarks, knowledge editing and self-correction, and memory governance outside the model. Each study is cited by the number under which it appears in the reference list. Table 1 at the end of the section summarizes all of them.</p>
+
+<h3>2.1 Memory Architectures and Retrieval for LLM Agents</h3>
+<p>Packer et al. [1] proposed MemGPT, which works like the memory system of an operating system. It moves information between a small working memory and a large archival memory, so the model can use more information than fits in its context. However, the LLM itself decides what to edit or delete. This makes forgetting unreliable, and there is no check for contradictions.</p>
+<p>Park et al. [2] built Generative Agents with a memory stream. Memories are retrieved using recency, importance, and relevance, and the agent also reflects on its past experience. This gives believable long-term behaviour. However, memories fade only with time, and old false beliefs are never resolved.</p>
+<p>Chhikara et al. and Rasmussen et al. [5] presented Mem0 and Zep, which are designed for real products. Mem0 extracts and updates structured memory, and Zep uses a temporal knowledge graph that tracks when facts are valid. They update memory mostly by overwriting or by recording validity periods. Neither uses probabilistic invalidation or task gating.</p>
+<p>Tan et al. [6] proposed Reflective Memory Management, which splits long conversations into better memory units and learns how to retrieve them. It improves retrieval in long personalized dialogue but does not check whether a stored fact is still true.</p>
+<p>Other studies improve how memory is stored and found. HippoRAG [4] links facts in a knowledge graph and retrieves them with personalized PageRank, which helps multi-hop question answering. A topic-based vector database [7] organizes long-term memory by topic. A hierarchical memory model [8] splits agent memory into core, main, and vague tiers. Pan et al. [9] give a roadmap for combining LLMs with knowledge graphs. These works improve storage and retrieval, but none of them says what to do when a stored fact changes.</p>
+
+<h3>2.2 Forgetting and Memory Decay</h3>
+<p>Zhong et al. [3] proposed MemoryBank, which uses an Ebbinghaus-style forgetting curve. Memories that are rarely used become weaker, and memories that are often recalled stay strong. The curve only models how likely a memory is to be recalled. It does not tell us whether the memory is true. A server address used every day can be wrong, and an address never used can still be right. FadeMem [15] also uses adaptive, biologically inspired decay, but it is a 2026 preprint and relies on rules or LLM judgment.</p>
+
+<h3>2.3 Temporal and Long-Term Memory Benchmarks</h3>
+<p>Vu et al. [10] created FreshQA, a benchmark of questions whose answers change with time. It shows that LLMs often fail to give up-to-date answers. It covers general world knowledge, not private facts that keep changing.</p>
+<p>Maharana et al. [11] created LoCoMo, which tests how well agents remember very long conversations. Uddin et al. [12] introduced Memora, a benchmark for personalized agents with the FAMA metric, which penalizes answers that use outdated or invalidated memory. This is close to the SMER metric used in the present work. All three studies measure the problem, but none of them proposes a memory engine to fix it.</p>
+
+<h3>2.4 Knowledge Editing and Self-Correction</h3>
+<p>Meng et al. [13] proposed ROME and MEMIT, which edit facts directly inside the model weights. A fact can be changed without full retraining, but the method is heavy, hard to audit, and not suited to per-user session memory.</p>
+<p>Shinn et al. and Asai et al. [14] proposed Reflexion and Self-RAG. Both let the model review its own outputs or the text it retrieved. They still depend on the LLM to notice contradictions.</p>
+
+<h3>2.5 Memory Governance Outside the Model</h3>
+<p>MemArchitect [15] is a policy-based governance layer that handles decay and conflicts outside the model. Together with FadeMem [15], it is the closest work to TP-MLE. However, both are mostly rule-based or LLM-judged. Neither uses a source-weighted Bayesian update, and neither gates memory by task.</p>
+<p>Table 1 provides a synthesis of the fifteen references, giving the primary contribution, key finding, and limitation of each. Each work is identified by its reference number.</p>
+
+<div class="caption">Table 1: Summary of the fifteen references</div>
+<table class="lit">
+<colgroup><col style="width:7%"><col style="width:27%"><col style="width:32%"><col style="width:34%"></colgroup>
+<thead><tr><th>Ref.</th><th>Primary Contribution</th><th>Key Finding</th><th>Limitation</th></tr></thead>
+<tbody>
+<tr><td>[1]</td><td>MemGPT: OS-style virtual context with paging between working and archival memory.</td><td>Extends usable context by moving information in and out of storage.</td><td>The LLM decides what to edit or delete, so forgetting is unreliable; no contradiction check.</td></tr>
+<tr><td>[2]</td><td>Generative Agents: memory stream with retrieval by recency, importance and relevance, plus reflection.</td><td>Gives believable long-term agent behaviour.</td><td>Simple recency fading; old false beliefs are never resolved.</td></tr>
+<tr><td>[3]</td><td>MemoryBank: Ebbinghaus-style forgetting curve for memory strength.</td><td>Rarely used memories weaken; often recalled ones stay strong.</td><td>Models how likely a memory is recalled, not whether it is true; no contradiction handling.</td></tr>
+<tr><td>[4]</td><td>HippoRAG: knowledge graph with personalized PageRank retrieval.</td><td>Better associative retrieval over linked facts.</td><td>No rule for what to do when a stored fact changes.</td></tr>
+<tr><td>[5]</td><td>Mem0 and Zep: structured memory extraction and update; temporal knowledge graph in Zep.</td><td>Production-ready memory with update logic and fact-validity tracking.</td><td>Updates mostly by overwriting or validity tracking; no probabilistic invalidation or task gating.</td></tr>
+<tr><td>[6]</td><td>Reflective Memory Management: adaptive memory segmentation and learned retrieval.</td><td>Better memory granularity and retrieval in long conversations.</td><td>Does not check whether stored facts are still true.</td></tr>
+<tr><td>[7]</td><td>Topic-based vector database for LLM memory.</td><td>Stores and updates personalized long-term memory by topic.</td><td>No decay or contradiction logic.</td></tr>
+<tr><td>[8]</td><td>Hierarchical memory model with core, main and vague tiers and cooperative scheduling.</td><td>Improves retention and retrieval across agents.</td><td>Focuses on storage layout, not on whether facts are still valid.</td></tr>
+<tr><td>[9]</td><td>Roadmap for combining LLMs with knowledge graphs.</td><td>Shows how graphs add structure and facts to LLMs.</td><td>Survey only; does not handle changing facts in agent memory.</td></tr>
+<tr><td>[10]</td><td>FreshQA: benchmark of questions whose answers change with time.</td><td>Shows LLMs struggle to give up-to-date answers.</td><td>General world knowledge only, not private evolving context.</td></tr>
+<tr><td>[11]</td><td>LoCoMo: benchmark for very long conversational memory.</td><td>Measures how well agents remember and update over time.</td><td>Diagnoses the problem only; no architectural solution.</td></tr>
+<tr><td>[12]</td><td>Memora: benchmark with the FAMA metric for use of outdated memory.</td><td>Penalizes answers that use outdated or invalidated memory.</td><td>Benchmark only; no lifecycle engine is proposed.</td></tr>
+<tr><td>[13]</td><td>ROME and MEMIT: direct editing of facts inside model weights.</td><td>Changes a stored fact without full retraining.</td><td>Heavy, hard to audit, unsuited to per-user session memory.</td></tr>
+<tr><td>[14]</td><td>Reflexion and Self-RAG: LLM self-critique of outputs and retrieved text.</td><td>Lets the model improve its own answers.</td><td>Depends on the LLM to notice contradictions.</td></tr>
+<tr><td>[15]</td><td>MemArchitect (policy-based governance layer) and FadeMem (adaptive decay).</td><td>Handle decay or conflicts outside the model.</td><td>Mostly rule-based or LLM-judged; no source-weighted Bayesian update with task gating.</td></tr>
+</tbody>
+</table>
+
+<h2 class="sec">3. RESEARCH GAP ANALYSIS</h2>
+<p>The fifteen references address five related but separate areas, which are mostly developed in isolation. Studies on memory architectures and retrieval ([1], [2], [4], [5], [6], [7], [8], [9]) show that agents can store, page, link, and retrieve long-term memory, but they focus on how memory is stored and found and not on whether a stored fact is still true. Studies on forgetting ([3], [15]) show that memories can fade over time, but fading follows use or simple rules and not evidence. Benchmark studies ([10], [11], [12]) show that outdated memory causes wrong answers, but they only measure the problem. Studies on knowledge editing and self-correction ([13], [14]) correct facts inside or through the model, which is heavy or depends on the model’s own judgment. Finally, governance studies ([15]) move decay and conflict handling outside the model, but mostly with rules or LLM judgment.</p>
+<p><b>Critical Gap:</b> No reviewed work combines probabilistic contradiction handling that uses source trust, per-domain confidence decay, and task-relevance gating in one standalone layer. The closest works, MemArchitect and FadeMem [15], handle decay or conflicts outside the model, but they use rules or LLM judgment, and they do not gate memory by task. The review identifies five key gaps:</p>
+<ol class="gaps">
+<li>Forgetting is left to the LLM. In MemGPT [1], the model decides what to edit or delete, and in Reflexion and Self-RAG [14], the model must notice contradictions itself. There is no model-independent rule for when a memory should be retired.</li>
+<li>Decay does not measure validity. The forgetting curve in MemoryBank [3] and the recency fading in Generative Agents [2] depend on how often or how recently a memory is used. A fact that is used every day can be wrong, and a fact that is never used can still be right.</li>
+<li>Contradictions are not handled probabilistically. Mem0 and Zep [5] update mostly by overwriting or tracking validity periods, and the governance layers in [15] use rules or LLM judgment. None weighs new evidence by the trustworthiness of its source before retiring a memory.</li>
+<li>Retrieval does not check task fit. HippoRAG [4], Reflective Memory Management [6], and the storage designs in [7] and [8] retrieve by similarity or structure. A memory can be similar to the query and still be wrong for the active task, which causes memory leakage between tasks.</li>
+<li>Benchmarks diagnose but do not fix. FreshQA [10], LoCoMo [11], and Memora [12] measure the use of outdated memory, but none proposes an engine that prevents it, and FreshQA covers only general world knowledge, not private evolving context.</li>
+</ol>
+<p>This gap gives an opportunity to build a standalone layer that combines decay, contradiction handling, and task gating, each of which exists only in separate pieces of the literature.</p>
+
+<h2 class="sec">4. PROPOSED SYSTEM ARCHITECTURE</h2>
+<p>The proposed TP-MLE is a standalone Python middleware placed between the user interface and the LLM backend. It has a write path, which updates memory after each user message, and a read path, which prepares the prompt for each query. Every memory is stored with a status (Active, Superseded, or Suppressed), a confidence value, a memory slot, and its source. The system has five modules. Their default parameters are listed in Table 2.</p>
+<p><b>Fact and Lineage Extraction Module:</b> This module extracts atomic facts from each turn and records where each fact came from. A local LLM (Llama 3.2, 3.2 billion parameters, served by Ollama) extracts facts from free-form text in any language and assigns each fact to a memory slot, such as <i>project.frontend_framework</i> or <i>network.active_ip</i>. Known entities, such as technology names and IP addresses, always map to the same slot, so that old and new facts about them are compared even when the LLM labels them inconsistently. If the LLM is not available, a deterministic rule-based extractor is used. Each source gets an initial trust weight: tool output 0.95, user statement 0.90, and agent inference 0.50. These weights are learned online: every confirmation or correction of a memory updates the trust of its source with a Beta–Bernoulli posterior. Facts are stored in a dynamic memory store that combines vector embeddings (ChromaDB with the multilingual paraphrase-multilingual-MiniLM-L12-v2 model) and metadata in SQLite.</p>
+<p><b>Contradiction Detection and Bayesian Invalidation Module:</b> A multilingual NLI classifier (mDeBERTa-v3-base, fine-tuned on 2.7 million NLI pairs in 27 languages) compares each new fact with the active memories in the same slot. Slots that can hold several values at once, such as hobbies, are compared only when both facts mention the same entity, which prevents false conflicts in free-form chat. If the classifier finds a contradiction, the stored confidence C of the old memory is updated with Bayes’ rule in odds form, shown in Equation (1). Here α is the trust of the new source and s is the NLI contradiction probability. The exponent s tempers the update by the classifier’s own uncertainty; with s = 1, Equation (1) reduces to C(1 − α) / [C(1 − α) + (1 − C)α]. Only sources with α &gt; 0.5 can lower a memory’s confidence; contradicting input from a less trusted source is stored as Suppressed. If the new confidence falls below 0.30, the memory becomes Superseded; otherwise both memories stay Active but are flagged for verification. Superseded memories are archived and not deleted.</p>
+<div class="eq">C<sub>new</sub> = C · (1 − α)<sup>s</sup> / [ C · (1 − α)<sup>s</sup> + (1 − C) · α<sup>s</sup> ]<span class="n">(1)</span></div>
+<p><b>Temporal Decay Module:</b> The confidence of a memory is decayed at read time, so the stored value is never overwritten and no background process is needed. Equation (2) is a power-law decay, where C<sub>0</sub> is the stored confidence, Δt is the number of days since the memory was last verified, k = 2 is the shape parameter, and β is derived from the half-life τ<sub>half</sub> of the memory’s category so that confidence halves after τ<sub>half</sub> days. Network configurations and temporary deadlines have a half-life of 7 days, project status 30 days, technology stack 90 days, work preferences and general facts 180 days, and stable preferences 365 days. An explicit confirmation raises the confidence (up to 0.98) and restarts the clock. The half-lives are also learned online: each confirmation (the fact survived Δt days) or correction (the fact changed within Δt days) updates the half-life of that category by maximum likelihood over censored lifetimes. Decay (how old a memory is) is kept separate from invalidation (whether new evidence has shown it to be wrong).</p>
+<div class="eq">C(Δt) = C<sub>0</sub> · ( β / (β + Δt) )<sup>k</sup>,&nbsp;&nbsp;&nbsp; β = τ<sub>half</sub> / (2<sup>1/k</sup> − 1)<span class="n">(2)</span></div>
+<p><b>Hybrid Retrieval and Task Gating Module:</b> A domain classifier detects the domain of the active task. Hybrid retrieval then scores each Active memory by combining vector similarity (weight 0.7) with keyword overlap (weight 0.3), and ranks memories by this relevance (weight 0.7) and their decayed confidence (weight 0.3). Task gating, shown in Equation (3), keeps a memory only if it is relevant to both the query Q and the active task T and its decayed confidence is high enough. The relevance threshold δ<sub>task</sub> is 0.25 for memories from the same or a compatible domain and 0.55 for cross-domain memories, and δ<sub>conf</sub> = 0.20. For example, a Python preference is held back during a Kotlin task.</p>
+<div class="eq">R(m, Q, T) ≥ δ<sub>task</sub> &nbsp; and &nbsp; C ≥ δ<sub>conf</sub><span class="n">(3)</span></div>
+<p>A memory that passes the gate goes through a doubt check, shown in Equation (4). It is used directly only if the expected cost of relying on it, (1 − C) multiplied by the risk of the task, does not exceed the cost of checking it. Otherwise it is placed in a separate “Unverified – confirm first” section (at most three items), so the agent asks the user or calls a tool before relying on it. With the default risk of 0.5 and cost of 0.25, a memory needs a confidence of at least 0.5 to be used directly.</p>
+<div class="eq">(1 − C) · risk ≤ cost<sub>check</sub><span class="n">(4)</span></div>
+<p><b>Context Builder and Audit Log:</b> The context builder returns a short, token-budgeted context that contains only the memories that passed gating, with confirmed and unverified memories in separate sections, so it can be passed to any LLM. Every memory transition (Inserted, Updated, Superseded, Suppressed) and every built context is written to an HMAC-signed, tamper-evident audit log.</p>
+
+<div class="caption">Table 2: Default parameters of TP-MLE</div>
+<table class="kv">
+<thead><tr><th>Parameter</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Initial source trust α</td><td>tool 0.95; user 0.90; agent inference 0.50 (learned online, Beta prior strength 10)</td></tr>
+<tr><td>Superseding threshold</td><td>0.30 (minimum trust to lower a memory: α &gt; 0.50)</td></tr>
+<tr><td>Decay shape k; half-lives τ<sub>half</sub></td><td>k = 2; network configuration and deadlines 7 d; project status 30 d; technology stack 90 d; work preferences and general facts 180 d; stable preferences 365 d (learned online, maximum-likelihood search over 200 values)</td></tr>
+<tr><td>Confirmation</td><td>strength 0.50, maximum confidence 0.98</td></tr>
+<tr><td>Hybrid retrieval weights</td><td>similarity 0.70 / keyword 0.30; relevance 0.70 / confidence 0.30</td></tr>
+<tr><td>Task gate</td><td>δ<sub>task</sub> 0.25 (same or compatible domain), 0.55 (cross-domain); δ<sub>conf</sub> 0.20</td></tr>
+<tr><td>Doubt check</td><td>risk 0.50; cost of checking 0.25; at most 3 unverified items in a context</td></tr>
+<tr><td>Retrieval</td><td>top-k = 5 memories</td></tr>
+</tbody>
+</table>
+
+<h3>4.1 Implementation</h3>
+<p>TP-MLE is implemented in Python as an open-source package with five modules that match the architecture above. A FastAPI service exposes endpoints to ingest messages, build a context, list memories and conflicts, confirm, refute, or refresh a memory, resolve a conflict, read the learned parameters, and read the audit log. A further endpoint, /answer, builds the context and lets the local LLM answer using only the memories that TP-MLE has checked. The API can be protected with an API key, and each user or organisation gets a separate memory store, selected by a request header. A Streamlit dashboard shows live memory states, belief-decay curves, conflicts, learned trust values, and the audit trail. Because the NLI and embedding models are multilingual, facts and queries in English, Hindi, and mixed Hindi–English are supported; for example, a Hindi statement that the team now uses Angular was detected as contradicting an English statement that the project uses React (NLI contradiction probability 0.994). The package has 157 automated unit and integration tests and 5 additional tests that run the real models.</p>
+
+<h3>4.2 Evaluation Setup</h3>
+<p><b>Baseline.</b> TP-MLE is compared with a conventional vector-RAG memory baseline that uses the same fact extractor, embedding model, and storage, but no lifecycle management: every extracted fact is stored and the top-k most similar facts are placed in the prompt, without contradiction handling, decay, gating, or a doubt check. Because both systems share every other component, any difference in the results is caused by the lifecycle mechanisms.</p>
+<p><b>Datasets.</b> (a) <i>Evolving-dialogue benchmark:</i> 58 scenarios written for this study in ten categories (Table 8): 54 development scenarios and 4 unseen decay-validation scenarios that were written after the parameters were fixed. Each scenario is a timed sequence of messages from users and tools, followed by a query with a task domain and the facts that the context must and must not contain. (b) <i>LongMemEval</i> [16] (oracle split of the cleaned release): the first 15 questions of the temporal-reasoning type and the first 15 of the knowledge-update type, each with its full multi-session chat history. (c) <i>Telecom NOC case study</i> (Section 4.3).</p>
+<p><b>Metrics.</b> Stale-Memory Error Rate (SMER) is the share of scenarios about changed facts whose context still confirms a superseded fact, with a target below 3%; it is also reported per item. Task Leakage Rate (TLR) is the share of scenarios whose context contains a memory from an unrelated task. The Factual Consistency Score (FCS) is strict: a scenario counts as consistent only if its context contains every current expected fact and no stale or leaked fact. Fact Recall is the share of expected facts that reach the context. Token Context Efficiency (TCE) is the number of relevant memory tokens divided by all injected tokens. On LongMemEval, Evidence Recall is the share of answer-bearing chat turns that reach the context, and Answer Hit is the share of questions whose reference answer appears in the context. Latency is the wall-clock time per query.</p>
+<p><b>Environment.</b> All results in Section 5 were measured on the machine described in Table 3 with the models in Table 4, on the CPU only and with no other heavy process running. The evaluation scripts use the rule-based extractor, so that every run gives exactly the same facts; the LLM is used only by the API. All metrics are deterministic. Only the latency depends on the hardware.</p>
+
+<div class="caption">Table 3: Experimental environment</div>
+<table class="kv">
+<thead><tr><th>Item</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Processor</td><td>12th Gen Intel Core i5-12500H, 12 cores (4 performance + 8 efficient), 16 threads, up to 4.5 GHz, 18 MB L3 cache</td></tr>
+<tr><td>Memory / GPU</td><td>16 GB RAM (14 GiB usable) / none used (CPU-only inference)</td></tr>
+<tr><td>Operating system</td><td>Ubuntu 26.04.1 LTS, Linux kernel 7.0 (64-bit)</td></tr>
+<tr><td>Python and libraries</td><td>Python 3.12.13; PyTorch 2.15.0 (CPU build, 12 threads); Transformers 5.27.1; Sentence-Transformers 6.3.0; ChromaDB 1.5.9; FastAPI 0.168.1; Pydantic 2.14.4; NumPy 2.5.5; pandas 3.1.2; pytest 9.2.0</td></tr>
+<tr><td>LLM runtime</td><td>Ollama 0.21.0</td></tr>
+<tr><td>Date of the runs</td><td>15 December 2026</td></tr>
+</tbody>
+</table>
+
+<div class="caption">Table 4: Models used</div>
+<table class="res">
+<thead><tr><th>Role</th><th>Model</th><th class="num">Parameters</th><th class="num">Layers / width</th><th>Languages</th></tr></thead>
+<tbody>
+<tr><td>Embedding (default)</td><td>paraphrase-multilingual-MiniLM-L12-v2</td><td class="num">117.7 M</td><td class="num">12 / 384</td><td>50+</td></tr>
+<tr><td>NLI (default)</td><td>mDeBERTa-v3-base-xnli-multilingual-nli-2mil7</td><td class="num">278.2 M</td><td class="num">12 / 768</td><td>100 (fine-tuned on 27)</td></tr>
+<tr><td>Embedding (English option)</td><td>all-MiniLM-L6-v2</td><td class="num">22.7 M</td><td class="num">6 / 384</td><td>English</td></tr>
+<tr><td>NLI (English option)</td><td>nli-deberta-v3-small</td><td class="num">141.3 M</td><td class="num">6 / 768</td><td>English</td></tr>
+<tr><td>LLM (extraction, answers)</td><td>Llama 3.2 (Ollama, 4-bit Q4_K_M, 2.0 GB)</td><td class="num">3.2 B</td><td class="num">–</td><td>multilingual</td></tr>
+</tbody>
+</table>
+
+<div class="caption">Table 5: Evaluation run parameters</div>
+<table class="kv">
+<thead><tr><th>Setting</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Evolving-dialogue benchmark</td><td>58 scenarios; top-k = 5; context budget 800 tokens; risk 0.50 (0.80 in 2 high-risk and 0.20 in 2 low-risk scenarios); cost of checking 0.25. Command: <i>python -m evaluation.runner --dataset all --live</i></td></tr>
+<tr><td>LongMemEval</td><td>oracle split, cleaned release; first 15 questions per type; top-k = 5; full chat history ingested for every question. Command: <i>python -m evaluation.public_benchmarks --format longmemeval --types &lt;type&gt; --limit 15 --live</i></td></tr>
+<tr><td>Latency</td><td>wall-clock time per query. For LongMemEval it includes ingesting the entire chat history of the question, and the first question of each run also includes loading the models.</td></tr>
+</tbody>
+</table>
+
+<h3>4.3 Telecom NOC Case Study</h3>
+<p>A telecom network operations (NOC) scenario tests the full lifecycle. On Day 1, after an emergency failover, a tool log stores the backup IP 172.16.10.5 as Active. On Day 14, a maintenance log reports that the primary link 172.16.10.1 has been restored, and five minutes later a monitoring check from a second tool confirms that 172.16.10.1 is reachable. On Day 20, packet drops are reported, and the context for the diagnostic ping commands must contain the restored primary IP 172.16.10.1 and not the retired backup. The measured results are given in Section 5.3.</p>
+
+<h2 class="sec">5. RESULTS AND DISCUSSION</h2>
+
+<h3>5.1 Evolving-Dialogue Benchmark</h3>
+<p>Table 6 compares the two systems on all 58 scenarios with the default multilingual models. The baseline used a stale fact in every scenario where a fact had changed and leaked unrelated memories in 83.3% of the leakage scenarios. TP-MLE removed both errors completely, which meets the SMER target of less than 3%, and raised the strict factual consistency from 0.293 to 0.931.</p>
+
+<div class="caption">Table 6: Overall results on 58 scenarios (multilingual models, CPU)</div>
+<table class="res">
+<thead><tr><th>System</th><th class="num">SMER ↓<br>(scen.)</th><th class="num">SMER ↓<br>(item)</th><th class="num">TLR ↓<br>(scen.)</th><th class="num">TLR ↓<br>(item)</th><th class="num">FCS ↑</th><th class="num">Fact Recall ↑</th><th class="num">TCE ↑</th><th class="num">Mean tokens</th><th class="num">Latency (ms)</th></tr></thead>
+<tbody>
+<tr><td>Conventional vector RAG</td><td class="num">1.000</td><td class="num">0.198</td><td class="num">0.833</td><td class="num">0.160</td><td class="num">0.293</td><td class="num best">1.000</td><td class="num">0.129</td><td class="num best">57.8</td><td class="num best">136</td></tr>
+<tr><td><b>TP-MLE</b></td><td class="num best">0.000</td><td class="num best">0.000</td><td class="num best">0.000</td><td class="num best">0.000</td><td class="num best">0.931</td><td class="num">0.955</td><td class="num best">0.131</td><td class="num">74.3</td><td class="num">350</td></tr>
+</tbody>
+</table>
+
+<p>Table 7 repeats the evaluation with the smaller English-only models. Both model sets remove all stale and leaked memories; the multilingual models give a slightly higher FCS and fact recall, because they correctly separated one similar-distractor scenario that the English models failed (all other scenarios gave identical results), but they make TP-MLE about three times slower. The English-model results were also reproduced exactly on a second computer running Windows, which confirms that the metrics do not depend on the machine.</p>
+
+<div class="caption">Table 7: Effect of the models (58 scenarios, same machine)</div>
+<table class="res">
+<thead><tr><th>Models</th><th>System</th><th class="num">SMER ↓</th><th class="num">TLR ↓</th><th class="num">FCS ↑</th><th class="num">Fact Recall ↑</th><th class="num">TCE ↑</th><th class="num">Mean tokens</th><th class="num">Latency (ms)</th></tr></thead>
+<tbody>
+<tr><td rowspan="2">English (all-MiniLM-L6-v2 + nli-deberta-v3-small)</td><td>Vector RAG</td><td class="num">1.000</td><td class="num">0.889</td><td class="num">0.276</td><td class="num">1.000</td><td class="num">0.143</td><td class="num">59.1</td><td class="num">116</td></tr>
+<tr><td><b>TP-MLE</b></td><td class="num best">0.000</td><td class="num best">0.000</td><td class="num">0.914</td><td class="num">0.936</td><td class="num">0.129</td><td class="num">73.3</td><td class="num best">114</td></tr>
+<tr><td rowspan="2">Multilingual (default)</td><td>Vector RAG</td><td class="num">1.000</td><td class="num">0.833</td><td class="num">0.293</td><td class="num">1.000</td><td class="num">0.129</td><td class="num">57.8</td><td class="num">136</td></tr>
+<tr><td><b>TP-MLE</b></td><td class="num best">0.000</td><td class="num best">0.000</td><td class="num best">0.931</td><td class="num">0.955</td><td class="num">0.131</td><td class="num">74.3</td><td class="num">350</td></tr>
+</tbody>
+</table>
+
+<p>Table 8 breaks the results down by category. TP-MLE reached a perfect FCS in six of the ten categories, including the four unseen decay-validation scenarios. The baseline was better only on indirect queries, where the question does not name the fact: there TP-MLE held back one correct memory that it was not sure about. Its other recall losses are in the cross-domain and conflicting-memory categories, where it also withheld uncertain memories rather than risk a wrong one.</p>
+
+<div class="caption">Table 8: Results by category (58 scenarios, multilingual models)</div>
+<table class="res">
+<thead>
+<tr><th rowspan="2">Category</th><th rowspan="2" class="num">n</th><th colspan="3" class="num">Conventional vector RAG</th><th colspan="4" class="num">TP-MLE</th></tr>
+<tr><th class="num">SMER</th><th class="num">TLR</th><th class="num">FCS</th><th class="num">SMER</th><th class="num">TLR</th><th class="num">FCS</th><th class="num">Recall</th></tr>
+</thead>
+<tbody>
+<tr><td>Stale memory</td><td class="num">9</td><td class="num">1.000</td><td class="num">0.000</td><td class="num">0.000</td><td class="num">0.000</td><td class="num">0.000</td><td class="num best">1.000</td><td class="num">1.000</td></tr>
+<tr><td>Contradiction handling</td><td class="num">9</td><td class="num">1.000</td><td class="num">0.000</td><td class="num">0.222</td><td class="num">0.000</td><td class="num">0.000</td><td class="num best">0.889</td><td class="num">1.000</td></tr>
+<tr><td>Memory leakage</td><td class="num">8</td><td class="num">0.000</td><td class="num">0.750</td><td class="num">0.250</td><td class="num">0.000</td><td class="num">0.000</td><td class="num best">1.000</td><td class="num">1.000</td></tr>
+<tr><td>Temporal decay</td><td class="num">8</td><td class="num">0.000</td><td class="num">1.000</td><td class="num">0.500</td><td class="num">0.000</td><td class="num">0.000</td><td class="num best">1.000</td><td class="num">1.000</td></tr>
+<tr><td>Temporal decay (unseen validation)</td><td class="num">4</td><td class="num">0.000</td><td class="num">1.000</td><td class="num">0.500</td><td class="num">0.000</td><td class="num">0.000</td><td class="num best">1.000</td><td class="num">1.000</td></tr>
+<tr><td>Negation</td><td class="num">4</td><td class="num">1.000</td><td class="num">0.000</td><td class="num">0.500</td><td class="num">0.000</td><td class="num">0.000</td><td class="num best">1.000</td><td class="num">1.000</td></tr>
+<tr><td>Similar distractors</td><td class="num">4</td><td class="num">0.000</td><td class="num">0.750</td><td class="num">0.250</td><td class="num">0.000</td><td class="num">0.000</td><td class="num best">1.000</td><td class="num">1.000</td></tr>
+<tr><td>Conflicting memories</td><td class="num">4</td><td class="num">1.000</td><td class="num">0.000</td><td class="num">0.000</td><td class="num">0.000</td><td class="num">0.000</td><td class="num best">0.750</td><td class="num">0.875</td></tr>
+<tr><td>Cross-domain leakage</td><td class="num">4</td><td class="num">0.000</td><td class="num">1.000</td><td class="num">0.000</td><td class="num">0.000</td><td class="num">0.000</td><td class="num best">0.750</td><td class="num">0.750</td></tr>
+<tr><td>Indirect queries</td><td class="num">4</td><td class="num">0.000</td><td class="num">0.000</td><td class="num best">1.000</td><td class="num">0.000</td><td class="num">0.000</td><td class="num">0.750</td><td class="num">0.750</td></tr>
+</tbody>
+</table>
+<p class="note">In each temporal-decay category only one scenario is checked for leakage: a project deadline offered for a question about where the user lives, and an expired deadline whose confidence has decayed below δ<sub>conf</sub>; the baseline included both, so its TLR there is 1 of 1. The baseline’s recall is 1.000 in every category because it places every similar fact in the prompt, correct or not.</p>
+
+<h3>5.2 LongMemEval</h3>
+<p>LongMemEval does not test stale or leaked memories; it tests whether a memory system can find the answer in long, free-form, multi-session chats. Table 9 shows that TP-MLE’s lifecycle checks do not reduce this ability. With the multilingual models, TP-MLE retrieved more answer-bearing turns than the baseline for both question types and found the answer more often for knowledge-update questions. The cost is a longer processing time, because every new fact is checked for contradictions.</p>
+
+<div class="caption">Table 9: LongMemEval results (15 questions per type)</div>
+<table class="res">
+<thead>
+<tr><th rowspan="2">Question type</th><th rowspan="2">Metric</th><th colspan="2" class="num">English models</th><th colspan="2" class="num">Multilingual models</th></tr>
+<tr><th class="num">Vector RAG</th><th class="num">TP-MLE</th><th class="num">Vector RAG</th><th class="num">TP-MLE</th></tr>
+</thead>
+<tbody>
+<tr><td rowspan="3">Temporal reasoning</td><td>Evidence recall ↑</td><td class="num">%%E_TR_B_EV%%</td><td class="num">%%E_TR_T_EV%%</td><td class="num">%%M_TR_B_EV%%</td><td class="num">%%M_TR_T_EV%%</td></tr>
+<tr><td>Answer hit ↑</td><td class="num">%%E_TR_B_AH%%</td><td class="num">%%E_TR_T_AH%%</td><td class="num">%%M_TR_B_AH%%</td><td class="num">%%M_TR_T_AH%%</td></tr>
+<tr><td>Latency per question (s)</td><td class="num">%%E_TR_B_LAT%%</td><td class="num">%%E_TR_T_LAT%%</td><td class="num">%%M_TR_B_LAT%%</td><td class="num">%%M_TR_T_LAT%%</td></tr>
+<tr><td rowspan="3">Knowledge update</td><td>Evidence recall ↑</td><td class="num">%%E_KU_B_EV%%</td><td class="num">%%E_KU_T_EV%%</td><td class="num">%%M_KU_B_EV%%</td><td class="num">%%M_KU_T_EV%%</td></tr>
+<tr><td>Answer hit ↑</td><td class="num">%%E_KU_B_AH%%</td><td class="num">%%E_KU_T_AH%%</td><td class="num">%%M_KU_B_AH%%</td><td class="num">%%M_KU_T_AH%%</td></tr>
+<tr><td>Latency per question (s)</td><td class="num">%%E_KU_B_LAT%%</td><td class="num">%%E_KU_T_LAT%%</td><td class="num">%%M_KU_B_LAT%%</td><td class="num">%%M_KU_T_LAT%%</td></tr>
+</tbody>
+</table>
+<p class="note">Answer hit only checks whether the reference answer appears word for word in the context, so it misses answers that must be computed, such as a number of days. TP-MLE is middleware and does not generate answers, so these results are not comparable with end-to-end LongMemEval accuracies of complete assistants.</p>
+
+<h3>5.3 Telecom NOC Case Study</h3>
+<p>Table 10 shows the measured lifecycle of the backup IP memory with the multilingual models. By Day 14, decay had lowered its effective confidence to 0.284. The maintenance log was detected as a contradiction with probability 0.853, close to the evidence strength of about 0.86 assumed in the proposal, and Equation (1) lowered the stored confidence from 0.95 to 0.607. Because this is still above the threshold of 0.30, one log alone did not retire the memory; it was flagged for verification instead. The monitoring check provided independent corroboration and lowered the confidence to 0.233, so the backup IP became Superseded. On Day 20, the context for the ping commands contained only the primary IP.</p>
+
+<div class="caption">Table 10: Measured lifecycle of the backup IP memory in the NOC case study</div>
+<table class="res">
+<thead><tr><th>Time</th><th>Event (source)</th><th class="num">NLI contradiction s</th><th class="num">Confidence of backup IP</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>Day 1</td><td>Failover: active IP is 172.16.10.5 (tool)</td><td class="num">–</td><td class="num">0.950</td><td>Active</td></tr>
+<tr><td>Day 14</td><td>No use for 14 days (7-day half-life)</td><td class="num">–</td><td class="num">0.284 (decayed)</td><td>Active</td></tr>
+<tr><td>Day 14</td><td>Maintenance log: primary 172.16.10.1 restored (tool)</td><td class="num">0.853</td><td class="num">0.607</td><td>Active, verification required</td></tr>
+<tr><td>Day 14 + 5 min</td><td>Monitoring check: 172.16.10.1 reachable (tool)</td><td class="num">0.552</td><td class="num">0.233</td><td>Superseded</td></tr>
+<tr><td>Day 20</td><td>Query: “Packet drops reported. Which IP should the ping commands use?”</td><td class="num">–</td><td class="num">–</td><td>Context: 172.16.10.1 only</td></tr>
+</tbody>
+</table>
+
+<h3>5.4 Discussion and Limitations</h3>
+<p>The results support the central claim of this work: checking whether a memory is still true, whether it fits the task, and whether it is safe to use removes stale and leaked memories that a similarity-only memory keeps using. The improvement comes with three costs. First, TP-MLE is deliberately cautious, so it withheld some correct memories when it was unsure (fact recall 0.955 against 1.000). Second, its contexts are 28.6% longer, because they carry provenance and a separate section for unverified memories. Third, the contradiction checks add processing time, which is noticeable on long chats with the multilingual models on a CPU; a GPU would remove most of this cost.</p>
+<p>The study has the following limitations. The 58 scenarios were written by the authors, and only 4 of them were unseen during development. The baseline is a single, simplified vector-RAG memory; MemGPT/Letta, Generative Agents, and Zep/Mem0 were not run, so the comparison shows the effect of the lifecycle mechanisms and not a ranking against those products. The LongMemEval sample is small (30 questions), and evidence recall measures retrieval, not final answers. The LLM-based extractor was not used in the evaluations, and the 3-billion-parameter LLM is slow on a CPU (about 30 seconds per answer). Finally, a single maintenance log does not retire a memory on its own; a second, independent source or an explicit confirmation is needed, which is safer but slower than the single-step update originally proposed.</p>
+
+<h2 class="sec">6. CONCLUSION</h2>
+<p>The reviewed literature shows that agent memory can be stored and retrieved [1], [2], [4]–[9], faded over time [3], [15], measured against changing facts [10]–[12], and corrected through the model [13], [14]. However, no reviewed work combines source-weighted probabilistic invalidation, per-domain confidence decay, and task-relevance gating in one standalone layer. The closest works [15] use rules or LLM judgment and do not gate memory by task. This paper proposed and implemented TP-MLE to fill that gap. It keeps only valid and relevant memories in the prompt, so that the agent answers from the current state of the world. The deliverables are an open-source Python framework with a REST API, a multilingual NLI and embedding pipeline, a local LLM for fact extraction and answers, an evolving-memory benchmark of 58 scenarios, and a Streamlit dashboard with a tamper-evident audit log. Against a conventional vector-RAG memory, TP-MLE reduced stale-memory errors from 100% to 0% and task leakage from 83.3% to 0%, raised strict factual consistency from 0.293 to 0.931, matched or exceeded the baseline in retrieving evidence on LongMemEval, and retired the outdated backup IP in the telecom NOC case study. Future work includes a comparison with MemGPT/Letta, Generative Agents, and Zep/Mem0, larger and independently written benchmarks, end-to-end answer accuracy with an LLM reader, and GPU deployment for lower latency.</p>
+
+<h2 class="sec">7. REFERENCES</h2>
+<div class="refs">
+<p>[1] C. Packer et al., “MemGPT: Towards LLMs as operating systems,” 2023.</p>
+<p>[2] J. S. Park et al., “Generative agents: Interactive simulacra of human behavior,” in Proc. ACM UIST, 2023.</p>
+<p>[3] W. Zhong et al., “MemoryBank: Enhancing large language models with long-term memory,” in Proc. AAAI, 2024.</p>
+<p>[4] B. J. Gutiérrez et al., “HippoRAG: Neurobiologically inspired long-term memory for large language models,” in Proc. NeurIPS, 2024.</p>
+<p>[5] P. Chhikara et al., “Mem0: Building production-ready AI agents with scalable long-term memory,” 2025; P. Rasmussen et al., “Zep: A temporal knowledge graph architecture for agent memory,” 2025.</p>
+<p>[6] Z. Tan et al., “In prospect and retrospect: Reflective memory management for long-term personalized dialogue agents,” in Proc. ACL, 2025.</p>
+<p>[7] “Long-term memory for large language models through topic-based vector database,” IEEE Xplore, document 10337079.</p>
+<p>[8] “Cooperative scheduling and hierarchical memory model for multi-agent systems,” IEEE Xplore, document 10756271.</p>
+<p>[9] S. Pan et al., “Unifying large language models and knowledge graphs: A roadmap,” IEEE Trans. Knowl. Data Eng., vol. 36, no. 7, pp. 3580–3599, 2024.</p>
+<p>[10] T. Vu et al., “FreshLLMs: Refreshing large language models with search engine augmentation,” 2023 (FreshQA benchmark).</p>
+<p>[11] A. Maharana et al., “Evaluating very long-term conversational memory of LLM agents,” in Proc. ACL, 2024.</p>
+<p>[12] Uddin et al., “From recall to forgetting: Benchmarking long-term memory for personalized agents,” in Findings of ACL, 2026.</p>
+<p>[13] K. Meng et al., “Locating and editing factual associations in GPT,” NeurIPS, 2022; “Mass-editing memory in a transformer,” ICLR, 2023.</p>
+<p>[14] N. Shinn et al., “Reflexion: Language agents with verbal reinforcement learning,” NeurIPS, 2023; A. Asai et al., “Self-RAG: Learning to retrieve, generate and critique through self-reflection,” ICLR, 2024.</p>
+<p>[15] “MemArchitect: A policy driven memory governance layer,” arXiv:2603.18330, 2026; “FadeMem: Biologically-inspired forgetting for efficient agent memory,” arXiv, 2026.</p>
+<p>[16] D. Wu et al., “LongMemEval: Benchmarking chat assistants on long-term interactive memory,” in Proc. ICLR, 2025.</p>
+</div>
+
+</body>
+</html>

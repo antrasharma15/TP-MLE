@@ -27,6 +27,7 @@ DEFAULT_DECAY_ALPHA = 2.0
 
 DEFAULT_DOMAIN_HALF_LIVES: dict[str, float] = {
     "temporary_deadline": 7.0,
+    "network_config": 7.0,
     "project_status": 30.0,
     "technology_stack": 90.0,
     "work_preferences": 180.0,
@@ -44,6 +45,7 @@ DEFAULT_DOMAIN_ALIASES: dict[str, str] = {
 
 DEFAULT_SLOT_KEY_CATEGORIES: dict[str, str] = {
     "project.deadline": "temporary_deadline",
+    "network.active_ip": "network_config",
     "project.frontend_framework": "technology_stack",
     "project.status": "project_status",
 }

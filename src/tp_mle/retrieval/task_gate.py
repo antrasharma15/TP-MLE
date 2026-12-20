@@ -67,6 +67,7 @@ DEFAULT_COMPATIBLE_DOMAINS: dict[str, set[str]] = {
         "general",
     },
     "team": {"team", "project", "project_status", "general"},
+    "network": {"network", "network_config", "general"},
     "personal": {"personal", "stable_preferences", "general"},
     "stable_preferences": {"stable_preferences", "personal", "general"},
 }
@@ -87,6 +88,10 @@ _TASK_DOMAIN_CUES: tuple[tuple[re.Pattern[str], str], ...] = (
             re.IGNORECASE,
         ),
         "team",
+    ),
+    (
+        re.compile(r"\b(?:ping|packet\s+drops?|latency|router|gateway|failover|\bip\b)", re.IGNORECASE),
+        "network",
     ),
     (
         re.compile(
@@ -266,7 +271,12 @@ class TaskRelevanceGate:
         if domain_ok and not entity_mismatch and not polysemy_mismatch:
             required_rel = self.min_task_relevance
             context_note = "compatible domain"
-            if mem_dom != "general":
+            # Use the strongest relevance signal, except for general-domain facts
+            # during a specific task (keeps e.g. "I study microbiology" out of a
+            # coding task). With no specific task (open personal questions), long
+            # free-form chat facts would otherwise be under-scored by the blend.
+            open_question = resolved_domain in (None, "general")
+            if mem_dom != "general" or open_question:
                 signals = [rel]
                 if sem is not None:
                     signals.append(sem)

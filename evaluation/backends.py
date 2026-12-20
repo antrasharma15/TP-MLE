@@ -5,7 +5,7 @@ import re
 
 import numpy as np
 
-from tp_mle.config import configure_hf_cache, resolve_hf_cache_dir
+from tp_mle.config import TPMLESettings, configure_hf_cache
 from tp_mle.contradiction.nli_backend import BaseNLIBackend, HuggingFaceNLIBackend
 from tp_mle.contradiction.schemas import NLIPrediction, NLIRelation, NLIScores
 from tp_mle.storage.vector_store import (
@@ -26,6 +26,7 @@ _TOPIC_CLUSTERS: tuple[tuple[str, ...], ...] = (
     ("deadline", "friday", "monday", "due date", "sprint"),
     ("microbiology", "biology", "bacteria"),
     ("tested", "repo", "well tested"),
+    ("ip", "gateway", "link", "ping", "packet", "router", "network", "failover", "backup", "primary"),
 )
 
 _MUTUALLY_EXCLUSIVE_GROUPS: tuple[tuple[str, ...], ...] = (
@@ -37,6 +38,9 @@ _MUTUALLY_EXCLUSIVE_GROUPS: tuple[tuple[str, ...], ...] = (
     ("junior", "senior"),
     ("friday", "monday"),
 )
+
+
+_IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
 
 def _contains_term(text: str, term: str) -> bool:
@@ -76,6 +80,14 @@ class EvaluationMockNLIBackend(BaseNLIBackend):
                 scores=NLIScores(entailment=0.94, contradiction=0.02, neutral=0.04),
             )
 
+        # Two different IPv4 addresses for the active link contradict each other.
+        p_ips, h_ips = set(_IPV4_RE.findall(p)), set(_IPV4_RE.findall(h))
+        if p_ips and h_ips and p_ips.isdisjoint(h_ips):
+            return NLIPrediction(
+                relation=NLIRelation.CONTRADICTION,
+                scores=NLIScores(entailment=0.03, contradiction=0.86, neutral=0.11),
+            )
+
         for group in _MUTUALLY_EXCLUSIVE_GROUPS:
             p_val = next((item for item in group if _contains_term(p, item)), None)
             h_val = next((item for item in group if _contains_term(h, item)), None)
@@ -100,14 +112,18 @@ class EvaluationMockNLIBackend(BaseNLIBackend):
 def build_backends(*, live: bool = False) -> tuple[BaseEmbeddingBackend, BaseNLIBackend]:
     """Return offline deterministic backends by default, or live HF/ST backends if requested."""
     if live:
-        cache_dir = configure_hf_cache(resolve_hf_cache_dir())
+        # Same models and device as the app (.env: EMBEDDING_MODEL, NLI_MODEL, MODEL_DEVICE).
+        cfg = TPMLESettings.from_env()
+        cache_dir = configure_hf_cache(cfg.hf_cache_dir)
         return (
             SentenceTransformerEmbeddingBackend(
-                device="cpu",
+                model_id=cfg.embedding_model,
+                device=cfg.model_device,
                 cache_folder=cache_dir,
             ),
             HuggingFaceNLIBackend(
-                device="cpu",
+                model_id=cfg.nli_model,
+                device=cfg.model_device,
                 cache_dir=cache_dir,
             ),
         )

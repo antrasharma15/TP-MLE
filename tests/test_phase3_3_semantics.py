@@ -407,3 +407,26 @@ def test_legacy_sqlite_migration_adds_phase3_3_columns_safely(tmp_path: Path) ->
     assert fetched.polarity == MemoryPolarity.NEGATIVE
     assert fetched.canonical_slot_key == "project.frontend_framework"
     assert fetched.entity_mentions == ["react"]
+
+
+def test_free_form_chat_facts_do_not_cross_check_in_coexisting_slot() -> None:
+    """Regression (LongMemEval): entity-less chat sentences in general.fact must not
+    be sent to NLI against each other, and a bare "No, I don't think so." must not
+    challenge every stored fact."""
+    policy = SlotPolicyRegistry()
+    ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def mem(fact: str, polarity: MemoryPolarity = MemoryPolarity.POSITIVE) -> Memory:
+        return Memory(fact=fact, slot_key="general.fact", domain="general", source="user",
+                      source_trust=0.9, confidence=0.9, timestamp=ts, polarity=polarity)
+
+    boots = mem("I'm trying to decide between two hiking boots for my upcoming trip.")
+    sneakers = mem("I just got a new pair of sneakers last weekend.")
+    bare_no = mem("No, I don't think so.", MemoryPolarity.NEGATIVE)
+    assert policy.should_compare(boots, sneakers) is False
+    assert policy.should_compare(boots, bare_no) is False
+    # Same-slot exclusive claims are still compared.
+    react = Memory(fact="Our app uses React.", slot_key="project.frontend_framework",
+                   domain="engineering", source="user", source_trust=0.9, confidence=0.9, timestamp=ts)
+    angular = react.model_copy(update={"memory_id": "x", "fact": "We moved to Angular."})
+    assert policy.should_compare(react, angular) is True

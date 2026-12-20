@@ -18,6 +18,7 @@ class SlotCardinality(str, Enum):
 
 DEFAULT_SLOT_CARDINALITIES: dict[str, SlotCardinality] = {
     "project.frontend_framework": SlotCardinality.EXCLUSIVE,
+    "network.active_ip": SlotCardinality.EXCLUSIVE,
     "project.backend_framework": SlotCardinality.EXCLUSIVE,
     "project.database": SlotCardinality.EXCLUSIVE,
     "project.tech_stack": SlotCardinality.EXCLUSIVE,
@@ -95,22 +96,26 @@ class SlotPolicyRegistry:
         e_ents = self._effective_entities(existing)
         i_ents = self._effective_entities(incoming)
 
-        # Cross-polarity: compare matching-entity claims (or if entity list is empty)
-        if e_pol != i_pol:
-            if e_ents and i_ents and e_ents.isdisjoint(i_ents):
-                return False
-            return True
-
-        # Both POSITIVE
         slot = self._effective_slot(incoming)
         cardinality = self.get_cardinality(slot)
+
+        # Cross-polarity: compare matching-entity claims. Without entities, only an
+        # EXCLUSIVE slot gives the two claims a shared subject; in a COEXISTING slot a
+        # bare "No, I don't think so." must not challenge every stored fact.
+        if e_pol != i_pol:
+            if e_ents and i_ents:
+                return not e_ents.isdisjoint(i_ents)
+            return cardinality == SlotCardinality.EXCLUSIVE
+
+        # Both POSITIVE
         if cardinality == SlotCardinality.COEXISTING:
             if has_exclusivity_cue(incoming.fact):
                 return True
-            if e_ents and i_ents and e_ents.isdisjoint(i_ents):
-                return False
-            # Same entity or unslotted phrasing without clear distinct entities -> check NLI
-            return True
+            # Coexisting facts only conflict when they talk about the same entity.
+            # Without a shared entity (e.g. two free-form chat sentences in
+            # general.fact), NLI "contradiction" is mostly noise and used to
+            # supersede valid memories (and made ingest O(n^2) in NLI calls).
+            return bool(e_ents and i_ents and not e_ents.isdisjoint(i_ents))
 
         # EXCLUSIVE slot with both POSITIVE
         return True

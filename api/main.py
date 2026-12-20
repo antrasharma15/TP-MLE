@@ -11,31 +11,89 @@ from __future__ import annotations
 from datetime import datetime
 from functools import lru_cache
 import os
+import re
+import secrets
 from typing import Any
+import urllib.error
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from tp_mle.config import TPMLESettings, configure_hf_cache
+from tp_mle.contradiction.nli_backend import HuggingFaceNLIBackend
 from tp_mle.engine import LifecycleEngine, build_lifecycle_engine
+from tp_mle.llm import OllamaClient, generate_answer
 from tp_mle.models.schemas import MemoryStatus
+from tp_mle.storage.vector_store import SentenceTransformerEmbeddingBackend
 
-app = FastAPI(title="TP-MLE", description="Temporal-Provenance aware Memory Lifecycle Engine")
+_USER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,20}$")
+_MOCK = os.environ.get("TP_MLE_MOCK_MODELS") == "1"
 
 
 @lru_cache(maxsize=1)
-def get_engine() -> LifecycleEngine:
-    """One engine per process; models load lazily on first ingest/retrieve.
+def get_settings() -> TPMLESettings:
+    cfg = TPMLESettings.from_env()
+    # Mock demo mode stays deterministic and offline: rule-based extraction.
+    return cfg.model_copy(update={"fact_extractor": "rule"}) if _MOCK else cfg
 
-    TP_MLE_MOCK_MODELS=1 -> lightweight offline demo models (no torch / downloads).
-    """
-    if os.environ.get("TP_MLE_MOCK_MODELS") == "1":
+
+@lru_cache(maxsize=1)
+def _shared_backends():
+    """Models are loaded once per process and shared by every user's engine."""
+    cfg = get_settings()
+    if _MOCK:  # TP_MLE_MOCK_MODELS=1 -> lightweight offline demo models (no torch / downloads)
         from evaluation.backends import EvaluationMockEmbeddingBackend, EvaluationMockNLIBackend
 
-        return build_lifecycle_engine(
-            embedding_backend=EvaluationMockEmbeddingBackend(),
-            nli_backend=EvaluationMockNLIBackend(),
-        )
-    return build_lifecycle_engine()
+        return EvaluationMockEmbeddingBackend(), EvaluationMockNLIBackend()
+    cache = configure_hf_cache(cfg.hf_cache_dir)
+    return (
+        SentenceTransformerEmbeddingBackend(
+            model_id=cfg.embedding_model, device=cfg.model_device,
+            cache_folder=cache, local_files_only=cfg.local_files_only,
+        ),
+        HuggingFaceNLIBackend(
+            model_id=cfg.nli_model, device=cfg.model_device,
+            cache_dir=cache, local_files_only=cfg.local_files_only,
+        ),
+    )
+
+
+# ponytail: one SQLite file + one Chroma collection per user, cached up to 64 engines;
+# move to a user_id column + connection pool if there are thousands of users.
+@lru_cache(maxsize=64)
+def _engine_for(user_id: str) -> LifecycleEngine:
+    cfg = get_settings()
+    if user_id != "default":
+        db = cfg.sqlite_db_path
+        cfg = cfg.model_copy(update={
+            "sqlite_db_path": db.with_name(f"{db.stem}__{user_id}{db.suffix}"),
+            "chroma_collection_name": f"{cfg.chroma_collection_name[:40]}__{user_id}",
+        })
+    embed, nli = _shared_backends()
+    return build_lifecycle_engine(cfg, embedding_backend=embed, nli_backend=nli)
+
+
+def get_engine(x_user_id: str = Header("default", description="Tenant/user whose memory to use.")) -> LifecycleEngine:
+    """Each user (X-User-Id header) gets a fully separate memory store."""
+    if not _USER_ID_RE.fullmatch(x_user_id):
+        raise HTTPException(status_code=400, detail="X-User-Id must be 1-20 characters: letters, digits, _ or -.")
+    return _engine_for(x_user_id)
+
+
+def require_api_key(request: Request, x_api_key: str | None = Header(None)) -> None:
+    """If TP_MLE_API_KEY is set, every endpoint except /health needs header X-API-Key."""
+    expected = get_settings().api_key
+    if not expected or request.url.path == "/health":
+        return
+    if x_api_key is None or not secrets.compare_digest(x_api_key, expected):
+        raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key header.")
+
+
+app = FastAPI(
+    title="TP-MLE",
+    description="Temporal-Provenance aware Memory Lifecycle Engine",
+    dependencies=[Depends(require_api_key)],
+)
 
 
 class IngestRequest(BaseModel):
@@ -97,6 +155,36 @@ def build_context(req: ContextRequest, engine: LifecycleEngine = Depends(get_eng
         cost_of_checking=req.cost_of_checking,
         current_time=req.current_time,
     )
+
+
+@app.post("/answer")
+def answer(req: ContextRequest, engine: LifecycleEngine = Depends(get_engine)):
+    """Build the memory context, then let the local LLM (Ollama) answer from it."""
+    wf = _call(
+        engine.retrieve_context,
+        req.query,
+        task_domain=req.task_domain,
+        top_k=req.top_k,
+        max_tokens=req.max_tokens,
+        risk_level=req.risk_level,
+        cost_of_checking=req.cost_of_checking,
+        current_time=req.current_time,
+    )
+    cfg = get_settings()
+    try:
+        text = generate_answer(OllamaClient(cfg.ollama_url, cfg.ollama_model), req.query, wf.built_context)
+    except (urllib.error.URLError, OSError, KeyError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"LLM not reachable ({exc}). Start Ollama and run: ollama pull {cfg.ollama_model}",
+        ) from exc
+    ctx = wf.built_context
+    return {
+        "answer": text,
+        "confirmed_memories": [e.fact for e in ctx.included_confirmed],
+        "unverified_memories": [e.fact for e in ctx.included_unverified],
+        "audit_id": wf.audit_record.audit_id,
+    }
 
 
 @app.get("/memories")

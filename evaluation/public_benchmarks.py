@@ -10,8 +10,14 @@ systems ingest the same turns and build a context for the same question:
       "task_domain": null,
       "answer": "Angular",            # must appear in context       -> Answer Hit
       "stale_answers": ["React"],     # must NOT be confirmed context -> Stale Error
-      "leak_terms": []                # must NOT appear in context    -> Leakage
+      "leak_terms": [],               # must NOT appear in context    -> Leakage
+      "evidence": ["..."]             # turns holding the answer      -> Evidence Recall
     }
+
+Evidence Recall is LongMemEval's own retrieval metric (recall of the turns marked
+``has_answer``). It is the fair score for memory systems: Answer Hit only works
+when the answer text is literally stored, which fails for computed answers such as
+"7 days" in temporal-reasoning questions.
 
 Built-in converter: LongMemEval (``longmemeval_s.json`` / ``longmemeval_m.json`` /
 ``longmemeval_oracle.json`` from https://github.com/xiaowu0162/LongMemEval).
@@ -59,6 +65,7 @@ class BenchmarkCase:
     stale_answers: list[str] = field(default_factory=list)
     leak_terms: list[str] = field(default_factory=list)
     task_domain: str | None = None
+    evidence: list[str] = field(default_factory=list)
 
 
 def _parse_date(raw: str | None) -> datetime | None:
@@ -81,10 +88,13 @@ def load_longmemeval(path: Path, types: tuple[str, ...]) -> list[BenchmarkCase]:
         if types and item.get("question_type") not in types:
             continue
         turns: list[dict[str, Any]] = []
+        evidence: list[str] = []
         for date, session in zip(item["haystack_dates"], item["haystack_sessions"]):
             for turn in session:
                 if turn.get("role") == "user":
                     turns.append({"text": turn["content"], "source": "user", "date": date})
+                    if turn.get("has_answer"):
+                        evidence.append(turn["content"])
         cases.append(
             BenchmarkCase(
                 id=str(item["question_id"]),
@@ -93,6 +103,7 @@ def load_longmemeval(path: Path, types: tuple[str, ...]) -> list[BenchmarkCase]:
                 query=item["question"],
                 query_date=_parse_date(item.get("question_date")),
                 answer=str(item["answer"]),
+                evidence=evidence,
             )
         )
     return cases
@@ -113,6 +124,7 @@ def load_cases(path: Path) -> list[BenchmarkCase]:
             stale_answers=list(r.get("stale_answers", [])),
             leak_terms=list(r.get("leak_terms", [])),
             task_domain=r.get("task_domain"),
+            evidence=list(r.get("evidence", [])),
         )
         for r in rows
     ]
@@ -123,8 +135,24 @@ def _contains(text: str, term: str) -> bool:
     return bool(term) and bool(re.search(rf"(?<!\w){re.escape(term)}(?!\w)", text.lower()))
 
 
-def _score(case: BenchmarkCase, context: str, confirmed: str, ms: float) -> dict[str, Any]:
+def _norm(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def _evidence_recall(case: BenchmarkCase, facts: list[str]) -> float | None:
+    """Share of evidence turns from which at least one fact reached the context."""
+    if not case.evidence:
+        return None
+    nfacts = [_norm(f) for f in facts if f.strip()]
+    hits = sum(1 for e in case.evidence if any(f in _norm(e) for f in nfacts))
+    return hits / len(case.evidence)
+
+
+def _score(
+    case: BenchmarkCase, context: str, confirmed: str, facts: list[str], ms: float
+) -> dict[str, Any]:
     return {
+        "evidence_recall": _evidence_recall(case, facts),
         "answer_hit": _contains(context, case.answer) if case.answer else None,
         "stale_error": any(_contains(confirmed, s) for s in case.stale_answers) if case.stale_answers else None,
         "leakage": any(_contains(context, t) for t in case.leak_terms) if case.leak_terms else None,
@@ -140,7 +168,9 @@ def run_case(case: BenchmarkCase, embed, nli, tmp: Path, top_k: int) -> dict[str
     for turn in case.turns:
         base.ingest(turn["text"], source=turn.get("source", "user"), timestamp=_parse_date(turn.get("date")))
     out = base.retrieve_context(case.query, top_k=top_k)
-    base_res = _score(case, out.context_text, out.context_text, (time.perf_counter() - t) * 1000)
+    base_res = _score(
+        case, out.context_text, out.context_text, out.confirmed_facts, (time.perf_counter() - t) * 1000
+    )
 
     # TP-MLE
     t = time.perf_counter()
@@ -157,7 +187,8 @@ def run_case(case: BenchmarkCase, embed, nli, tmp: Path, top_k: int) -> dict[str
     )
     ctx = wf.built_context
     confirmed = "\n".join(e.fact for e in ctx.included_confirmed)
-    tp_res = _score(case, ctx.context_text, confirmed, (time.perf_counter() - t) * 1000)
+    facts = [e.fact for e in [*ctx.included_confirmed, *ctx.included_unverified]]
+    tp_res = _score(case, ctx.context_text, confirmed, facts, (time.perf_counter() - t) * 1000)
     return {"Conventional Baseline": base_res, "TP-MLE": tp_res}
 
 
@@ -171,6 +202,7 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, dict[str, float | None
             return sum(vals) / len(vals) if vals else None
 
         summary[system] = {
+            "evidence_recall": rate("evidence_recall"),
             "answer_hit_rate": rate("answer_hit"),
             "stale_error_rate": rate("stale_error"),
             "leakage_rate": rate("leakage"),
@@ -203,7 +235,8 @@ def main(argv: list[str] | None = None) -> None:
             res = run_case(case, embed, nli, Path(tmp), args.top_k)
             results.append({"id": case.id, "category": case.category, **res})
             print(f"[{i}/{len(cases)}] {case.id} ({case.category}) "
-                  f"base_hit={res['Conventional Baseline']['answer_hit']} tp_hit={res['TP-MLE']['answer_hit']}")
+                  f"evidence base={res['Conventional Baseline']['evidence_recall']} tp={res['TP-MLE']['evidence_recall']} | "
+                  f"answer base={res['Conventional Baseline']['answer_hit']} tp={res['TP-MLE']['answer_hit']}", flush=True)
 
     summary = summarize(results)
     args.output.mkdir(parents=True, exist_ok=True)

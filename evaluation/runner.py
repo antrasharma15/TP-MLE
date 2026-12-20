@@ -371,9 +371,13 @@ def run_evaluation(
         "",
         "## Methodological Limitations",
         "",
-        "- **Synthetic benchmark:** All 34 scenarios are deterministic synthetic cases; real-world effectiveness requires public benchmarks (LongMemEval, PersistBench, STALE).",
+        f"- **Synthetic benchmark:** All {len(scenarios)} scenarios are deterministic synthetic cases; public-benchmark results come from `evaluation/public_benchmarks.py` (LongMemEval).",
         "- **Simplified baseline:** The conventional baseline is a deliberately simplified vector/keyword pipeline without lifecycle management and does not represent every production RAG or agent-memory system.",
-        "- **Mock backends (offline mode):** Offline runs test lifecycle logic independently of real NLI/embedding model errors; live model mode should be run separately with cached weights.",
+        (
+            f"- **Live models:** Real NLI (`{getattr(nli_backend, 'model_id', '?')}`) and embedding (`{getattr(embedding_backend, 'model_id', '?')}`) models were used; their errors are part of these results."
+            if live
+            else "- **Mock backends (offline mode):** Offline runs test lifecycle logic independently of real NLI/embedding model errors; run with `--live` for real-model results."
+        ),
         "- **Module 2 negated-fact boundary:** Negated statements like `'Our application does not use React.'` currently receive `slot_key='general.fact'`, so same-slot contradiction detection does not pair them with `project.frontend_framework`.",
         "",
     ]

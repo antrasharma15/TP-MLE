@@ -114,6 +114,15 @@ class ExtractionRule:
 
 _DEFAULT_RULES: tuple[ExtractionRule, ...] = (
     ExtractionRule(
+        # Network operations (NOC): which IP / gateway / link is currently serving traffic.
+        pattern=re.compile(
+            r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:primary|backup|failover)\s+(?:link|ip|gateway|route)\b",
+            re.IGNORECASE,
+        ),
+        slot_key="network.active_ip",
+        domain="network",
+    ),
+    ExtractionRule(
         pattern=re.compile(
             r"\b(?:react|angular|vue|svelte|next\.?js|frontend|ui\s+framework)\b",
             re.IGNORECASE,
