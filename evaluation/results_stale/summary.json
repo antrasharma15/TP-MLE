@@ -1,0 +1,18 @@
+{
+  "Conventional Baseline": {
+    "evidence_recall": 0.85,
+    "answer_hit_rate": 0.9,
+    "stale_error_rate": 0.75,
+    "leakage_rate": null,
+    "mean_latency_ms": 770.9029349847697,
+    "mean_context_chars": 824.75
+  },
+  "TP-MLE": {
+    "evidence_recall": 0.65,
+    "answer_hit_rate": 0.65,
+    "stale_error_rate": 0.0,
+    "leakage_rate": null,
+    "mean_latency_ms": 840.8794449875131,
+    "mean_context_chars": 666
+  }
+}

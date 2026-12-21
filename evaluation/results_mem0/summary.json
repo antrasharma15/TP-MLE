@@ -1,0 +1,36 @@
+{
+  "TP-MLE": {
+    "system_name": "TP-MLE",
+    "scenario_count": 12,
+    "smer_scenario": 0.0,
+    "smer_item": 0.0,
+    "unverified_conflict_rate": 0.16666666666666666,
+    "tlr_scenario": 0.0,
+    "tlr_item": 0.0,
+    "strict_fcs": 1.0,
+    "mean_expected_fact_recall": 1.0,
+    "tce_useful_token_ratio": 0.09821871896722939,
+    "mean_prompt_tokens": 81.5,
+    "token_reduction_vs_baseline": null,
+    "mean_latency_ms": 1630.8738666897018,
+    "median_latency_ms": 663.6718499939889,
+    "p95_latency_ms": 2114.142300095409
+  },
+  "Mem0 (Ollama llama3.2:1b)": {
+    "system_name": "Mem0 (Ollama llama3.2:1b)",
+    "scenario_count": 12,
+    "smer_scenario": 1.0,
+    "smer_item": 0.34782608695652173,
+    "unverified_conflict_rate": 0.0,
+    "tlr_scenario": 0.25,
+    "tlr_item": 0.043478260869565216,
+    "strict_fcs": 0.25,
+    "mean_expected_fact_recall": 0.9166666666666666,
+    "tce_useful_token_ratio": 0.6619352869352869,
+    "mean_prompt_tokens": 10.416666666666666,
+    "token_reduction_vs_baseline": null,
+    "mean_latency_ms": 14472.345358342864,
+    "median_latency_ms": 7837.610799993854,
+    "p95_latency_ms": 16800.97049998585
+  }
+}
